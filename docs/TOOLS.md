@@ -1,29 +1,35 @@
 # Tools
 
-Lightroom MCP gives your assistant 54 tools. You do not call them yourself; you ask in plain language and the assistant picks. This page lists what is available.
+Lightroom MCP gives your assistant 62 tools. You do not call them yourself; you ask in plain language and the assistant picks. This page lists what is available.
 
 ## Find and look
 
 | Tool | What it does |
 | --- | --- |
-| `search_photos` | Find photos in Lightroom that match your search filters. |
+| `search_photos` | Find photos by camera, lens, exposure, rating, flag, label, file type, edits, folder, collection, keywords, date or text. |
 | `get_selected_photos` | Lists the photos you have selected in Lightroom. Empty if none are selected. |
 | `resolve_photo` | Find one exact photo by its file name, path or ID. |
 | `get_photo_metadata` | Read a photo's camera data, location, keywords and develop settings. |
 | `get_develop_settings` | Read the current Develop slider settings for one or more photos. |
 | `get_photo_preview` | Get a JPEG preview of a photo without changing the selection. |
 | `create_contact_sheet` | Make one grid image of several photos so you can compare them. |
+| `analyze_photos` | Measure exposure, focus and near-duplicates for up to 200 photos at once and group them into scenes and edit groups, so one representative per group can be checked and edited. Uses Lightroom previews, no images sent. |
 
 ## Edit
 
 | Tool | What it does |
 | --- | --- |
-| `set_develop_settings` | Change Develop sliders on one photo or many, then check each result. |
+| `set_develop_settings` | Change Develop sliders on one photo or many, including Color Grading, B&W mix, Calibration and lens corrections, then check each result. |
+| `apply_look` | Apply one of ten built-in looks (curves, colour, grain) at a chosen strength, leaving exposure, white balance and basic tone as they are. |
+| `apply_auto_adjustments` | Apply Lightroom's Auto tone and/or Auto white balance to photos without changing your selection. |
 | `copy_develop_settings` | Copy develop settings from one photo to others, all or chosen ones. |
 | `capture_edit_baseline` | Save a photo's starting look so later edits can be compared with it. |
 | `compare_photo_edit` | Show the starting, last accepted and current versions side by side. |
 | `accept_edit_comparison` | Mark the reviewed version as the reference for the next edit. |
 | `create_snapshot` | Save a named snapshot of a photo's current edit in Lightroom. |
+| `list_snapshots` | List the snapshots saved on one photo. |
+| `apply_snapshot` | Restore a photo to one of its snapshots, then check the result. |
+| `delete_snapshot` | Delete one snapshot from a photo, only when you ask. The current edit is untouched. |
 
 ## Presets
 
@@ -41,7 +47,7 @@ Lightroom MCP gives your assistant 54 tools. You do not call them yourself; you 
 | Tool | What it does |
 | --- | --- |
 | `list_masks` | List the masks on one photo. |
-| `create_mask` | Add an AI subject, sky or background mask, or a radial or linear mask. |
+| `create_mask` | Add an AI subject, sky or background mask, or a radial or linear mask; or add, subtract or intersect subject, sky or background on an existing mask. Positions are fractions of the photo as displayed (after rotation and crop); linear `angle` 0 is strongest at the top, fading downward. |
 | `get_mask_settings` | Read the local adjustments and shape of one mask. |
 | `set_mask_settings` | Change the local adjustments of one mask. |
 | `set_mask_geometry` | Move, resize, rotate or feather one radial or linear mask. |
@@ -77,9 +83,11 @@ Lightroom MCP gives your assistant 54 tools. You do not call them yourself; you 
 | `list_keywords` | List keywords and their paths, filtered by parent or search text. |
 | `set_keywords` | Add or remove keywords on chosen photos. Missing keywords are created. |
 | `rename_keyword` | Rename one keyword, unless the new name clashes with a sibling. |
-| `list_collections` | List collections and collection sets with their full paths. |
+| `list_collections` | List collections, smart collections and sets with their IDs and full paths. |
+| `list_folders` | Show the catalog's folder tree with photo counts. |
 | `get_collection_photos` | List the photos in a collection, a page at a time. |
-| `create_collection` | Make a new collection, creating any missing sets above it. |
+| `create_collection` | Make a new collection or set, creating any missing sets above it. |
+| `create_virtual_copy` | Make a virtual copy of photos, optionally named. Your selection is restored afterwards. |
 | `add_to_collection` | Add chosen photos to a regular collection. |
 | `remove_from_collection` | Take photos out of a regular collection. The files stay put. |
 | `delete_collection` | Delete a collection or an empty set. Its photos are kept. |
@@ -104,8 +112,10 @@ Lightroom MCP gives your assistant 54 tools. You do not call them yourself; you 
 ## Good to know
 
 - Edits are ordinary, non-destructive Lightroom edits. You can change or undo them in Lightroom.
-- Lightroom's plugin interface does not expose Color Grading wheels, Point Color or Calibration, so the assistant cannot set those directly.
-- The assistant can create snapshots, but you must restore them yourself in Lightroom's Snapshots panel.
+- The assistant can set Color Grading wheels, the B&W mix and Calibration. Point Color is not exposed by Lightroom's plugin interface.
+- The assistant can create, list, restore and (when you ask) delete snapshots.
+- Each assistant edit appears in Lightroom's History panel with a name starting "Lightroom MCP:".
+- Results are kept short so the assistant spends less time reading them: photos are identified by Lightroom's number, edits report only what changed, and the full Develop settings are read only when asked for.
 - Pictures shown to the assistant come from Lightroom's existing previews and can lag a moment behind the latest edit.
 - Import, export and saved files only go to [folders you allowed](../README.md#setup) in the settings.
 - Ratings and flags for many photos are proposed as a plan first and applied only after you review it.

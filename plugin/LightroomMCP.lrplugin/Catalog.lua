@@ -1,5 +1,6 @@
 local App=import 'LrApplication'
 local UUID=import 'LrUUID'
+local MD5=import 'LrMD5'
 local J=require 'JSON'
 local U=require 'Util'
 local C={}
@@ -19,9 +20,9 @@ function C.identity(catalog)
         end)
     end
     U.check(type(id)=='string','CATALOG_ID_FAILED','Could not persist catalog identity')
-    -- Path scopes cloned catalogs too. Moving a catalog deliberately invalidates old refs.
-    local encoded=path:gsub('.',function(ch)return string.format('%02x',ch:byte())end)
-    id=id..'@'..encoded;identityCache[catalog]={path=path,id=id};return id
+    -- Path scopes cloned catalogs too. Moving a catalog deliberately changes the ID.
+    id=string.lower(MD5.digest(id..'@'..path)):sub(1,8)
+    identityCache[catalog]={path=path,id=id};return id
 end
 function C.active(args)
     local catalog=App.activeCatalog();U.check(catalog,'NO_CATALOG','Open a Lightroom Classic catalog')
@@ -29,7 +30,8 @@ function C.active(args)
     if args then U.check(args.catalog_id==id,'CATALOG_CHANGED','Refresh lightroom_status; operation belongs to another catalog') end
     return catalog,id
 end
-function C.ref(catalog,photo) return C.identity(catalog)..':'..tostring(photo.localIdentifier) end
+-- The catalog is pinned by every call's catalog_id, so a reference is the local ID alone.
+function C.ref(_,photo) return tostring(photo.localIdentifier) end
 local Paths=require 'Paths'
 local String=import 'LrStringUtils'
 local function localPhoto(c,id)
@@ -92,7 +94,7 @@ function C.batchResolver(c)
 end
 function C.lookup(a)
     local c=C.active(a);local found=C.matches(c,a.photo_id);local page,meta=U.page(found,a)
-    meta.photos=C.summaries(c,page);meta.ambiguous=#found>1;return meta
+    meta.photos,meta.folder=C.rows(c,page,a.fields,true);meta.ambiguous=#found>1;return meta
 end
 function C.resolveMany(c,refs,options)
     options=options or {};local resolve=options.resolve or C.batchResolver(c)
@@ -152,17 +154,39 @@ function C.write(catalog,label,fn,timing)
     U.check(result=='executed','CATALOG_BUSY','Lightroom did not grant catalog write access; no changes started')
 
 end
-function C.summaries(catalog,photos)
+C.ROW_FIELDS={'path','dimensions','format','title','copy_name'}
+-- The one list-row shape: reference, filename and only non-default facts, plus
+-- requested fields. With shareFolder, a folder common to every row is returned
+-- once instead of a path per row.
+function C.rows(catalog,photos,fields,shareFolder)
     local out=J.array()
     if #photos==0 then return out end
+    local want={};for _,f in ipairs(fields or {}) do want[f]=true end
     local Bulk=require 'BulkMetadata'
-    local raw=Bulk.read(catalog,photos,{'path','rating','pickStatus','isVirtualCopy','fileFormat'})
-    local formatted=Bulk.read(catalog,photos,{'fileName','copyName','title','dimensions'},true)
+    local raw=Bulk.read(catalog,photos,{'path','rating','pickStatus','isVirtualCopy','colorNameForLabel','fileFormat'})
+    local formatted=Bulk.read(catalog,photos,want.dimensions and {'fileName','copyName','title','dimensions'} or {'fileName','copyName','title'},true)
+    local folder
     for _,p in ipairs(photos) do
         local r,f=raw[p] or {},formatted[p] or {}
-        out[#out+1]={photo_ref=C.ref(catalog,p),filename=f.fileName,copy_name=f.copyName,title=f.title,dimensions=f.dimensions,path=r.path,rating=r.rating or 0,flag=r.pickStatus or 0,is_virtual_copy=r.isVirtualCopy or false,file_format=r.fileFormat}
+        local row={photo_ref=C.ref(catalog,p),filename=f.fileName}
+        if (r.rating or 0)~=0 then row.rating=r.rating end
+        if (r.pickStatus or 0)~=0 then row.flag=r.pickStatus end
+        local label=r.colorNameForLabel;if type(label)=='string' and label~='' and label~='none' then row.label=label end
+        if r.isVirtualCopy then row.vc=true end
+        if (r.isVirtualCopy or want.copy_name) and f.copyName and f.copyName~='' then row.copy_name=f.copyName end
+        if want.title and f.title and f.title~='' then row.title=f.title end
+        if want.dimensions then row.dimensions=f.dimensions end
+        if want.format then row.format=r.fileFormat end
+        if want.path and type(r.path)=='string' then
+            row.path=r.path
+            local parent=r.path:sub(1,#r.path-#(Paths.leaf(r.path) or '')-1)
+            if folder==nil then folder=parent elseif folder~=parent then folder=false end
+        end
+        out[#out+1]=row
     end
-    return out
+    if not(shareFolder and folder) then return out end
+    for _,row in ipairs(out) do row.path=nil end
+    return out,folder
 end
 function C.status()
     local c,id=C.active()
@@ -173,6 +197,6 @@ function C.status()
         connection={state=worker.status or 'starting',active_requests=worker.activeCount or 0,recovery_required=worker.recoveryRequired or false,operations=U.clone(worker.operations or J.array())},
         capabilities={global_develop=true,point_curves=true,preset_checkpoints=true,snapshots=true,previews=true,individual_mask_editing=require('Masks').supported(),
             cleanup_spot_editing=require('Cleanup').supported(),red_eye_tool=require('DevelopContext').supported({'goToEyeCorrection'}),
-            automatic_red_eye=false,virtual_copy_creation=false,cloud_lightroom=false}}
+            automatic_red_eye=false,virtual_copy_creation=true,cloud_lightroom=false}}
 end
 return C

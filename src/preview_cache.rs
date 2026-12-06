@@ -23,13 +23,51 @@ fn slots() -> &'static Arc<tokio::sync::Semaphore> {
     static S: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
     S.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(2)))
 }
+/// Lightroom's local photo ID: a photo_ref is the decimal ID (`<catalog_id>:` is accepted).
+pub fn local_id(reference: &Value) -> Option<i64> {
+    let text = reference.as_str()?;
+    let id = text.rsplit(':').next()?;
+    (!id.is_empty()
+        && !id.starts_with('0')
+        && id.len() <= 15
+        && id.bytes().all(|b| b.is_ascii_digit()))
+    .then(|| id.parse().ok())
+    .flatten()
+}
 pub struct CachedPreview {
     pub result: Value,
     pub jpeg: Vec<u8>,
 }
 
 pub async fn preview(jobs: &Jobs, args: Value) -> Result<Value> {
-    race_call(jobs, "get_photo_preview", args, 90).await
+    let detail = args["detail"] == true;
+    let mut result = race_call(jobs, "get_photo_preview", args, 90).await?;
+    trim(&mut result, detail);
+    Ok(result)
+}
+/// Timing and cache diagnostics only matter when a preview failed.
+const DIAGNOSTICS: &[&str] = &[
+    "last_edit_time",
+    "cache",
+    "timings_ms",
+    "thumbnail_attempts",
+    "bytes",
+    "sdk_dimensions",
+    "sdk_bytes",
+    "request_age_seconds",
+    "fallback_reason",
+];
+/// Public preview or contact-sheet cell: reference, filename, size and source;
+/// diagnostics only for a failure or with detail=true.
+pub(crate) fn trim(v: &mut Value, detail: bool) {
+    if detail || v["status"] == "failed" {
+        return;
+    }
+    if let Some(map) = v.as_object_mut() {
+        for key in DIAGNOSTICS {
+            map.remove(*key);
+        }
+    }
 }
 
 /// A private, per-operation mailbox lets Lua consume cache pixels without
@@ -153,6 +191,7 @@ async fn read_candidates(
                         .or_else(|| {
                             crate::thumbnail::load(
                                 &state_root,
+                                &info["catalog_id"],
                                 &cell["photo_ref"],
                                 &cell["last_edit_time"],
                                 size,
@@ -172,8 +211,15 @@ fn publish_candidates(info: &Value, folder: &Path, frames: Vec<Option<CachedPrev
             frame.result["last_edit_time"] = info["cells"][i]["last_edit_time"].clone();
             // Metadata is the publication marker. Failed writes remain misses.
             let _ = (|| -> Result<()> {
-                crate::config::atomic_write(&folder.join(format!("{}.jpg", i + 1)), &frame.jpeg)?;
-                crate::config::atomic_json(&folder.join(format!("{}.json", i + 1)), &frame.result)
+                // Cache only: a lost or empty frame fails JPEG validation and is a miss.
+                crate::config::ephemeral_write(
+                    &folder.join(format!("{}.jpg", i + 1)),
+                    &frame.jpeg,
+                )?;
+                crate::config::ephemeral_json(
+                    &folder.join(format!("{}.json", i + 1)),
+                    &frame.result,
+                )
             })();
         }
     }
@@ -194,6 +240,193 @@ async fn watch(info: Value, state_root: PathBuf, folder: PathBuf, size: u32, int
         }
     }
     std::future::pending::<()>().await
+}
+
+async fn connected_catalog(jobs: &Jobs) -> Result<Value> {
+    let id = uuid::Uuid::new_v4().to_string();
+    let status = jobs
+        .bridge
+        .call_id(&id, "lightroom_status", json!({}), 10)
+        .await
+        .map_err(|e| {
+            anyhow::anyhow!(
+                "LIGHTROOM_NOT_CONNECTED: Lightroom did not answer within 10 seconds ({e})"
+            )
+        })?;
+    let catalog = status["catalog_id"].clone();
+    ensure!(
+        catalog.is_string(),
+        "NO_CATALOG: Open a Lightroom Classic catalog"
+    );
+    Ok(catalog)
+}
+
+/// `bench-previews --after-edit`: phase "info" only describes the active photo.
+/// Phases "A" (no request) and "B" (one 512 px request) let Lua nudge and then
+/// restore Exposure2012 while this polls the preview cache every 50 ms.
+pub async fn after_edit(jobs: &Jobs, phase: &str) -> Result<Value> {
+    static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    use std::sync::atomic::Ordering;
+    ensure!(
+        matches!(phase, "info" | "A" | "B"),
+        "INVALID_ARGUMENT: phase must be info, A or B"
+    );
+    let catalog = connected_catalog(jobs).await?;
+    let info_args = json!({"catalog_id":catalog,"phase":"info"});
+    if phase == "info" {
+        return jobs.bridge.call("_benchmark_after_edit", info_args).await;
+    }
+    ensure!(
+        !RUNNING.swap(true, Ordering::SeqCst),
+        "BENCHMARK_BUSY: Another after-edit phase is already running"
+    );
+    struct Release;
+    impl Drop for Release {
+        fn drop(&mut self) {
+            RUNNING.store(false, Ordering::SeqCst);
+        }
+    }
+    let _release = Release;
+    let info = jobs.bridge.call("_benchmark_after_edit", info_args).await?;
+    let photo = local_id(&info["photo_ref"]).context("Invalid photo reference")?;
+    let wait: u64 = if phase == "A" { 10 } else { 30 };
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let catalog_path = PathBuf::from(info["catalog_path"].as_str().unwrap_or(""));
+    let poll_stop = stop.clone();
+    let poller = tokio::task::spawn_blocking(move || -> (Option<String>, Vec<Value>) {
+        let cache = match Cache::open(&catalog_path) {
+            Ok(c) => c,
+            Err(e) => return (Some(e.to_string()), Vec::new()),
+        };
+        let started = Instant::now();
+        let (mut seen, mut changes) = (Value::Null, Vec::new());
+        // Bounded even if the Lua call is lost; normally stopped when it returns.
+        while !poll_stop.load(Ordering::SeqCst) && started.elapsed().as_secs() < wait + 90 {
+            let levels = cache.probe(photo).map_or_else(
+                |e| json!({"error":e.to_string()}),
+                |l| {
+                    json!(
+                        l.iter()
+                            .map(|(e, w, h, m)| json!({"edge":e,"width":w,"height":h,"modified":m}))
+                            .collect::<Vec<_>>()
+                    )
+                },
+            );
+            if levels != seen {
+                let now = std::time::SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0.0, |d| d.as_secs_f64());
+                changes.push(json!({"unix":now,"levels":levels}));
+                seen = levels;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        (None, changes)
+    });
+    let outcome = jobs
+        .bridge
+        .call_id(
+            &uuid::Uuid::new_v4().to_string(),
+            "_benchmark_after_edit",
+            json!({"catalog_id":catalog,"phase":phase,"wait_seconds":wait}),
+            wait + 60,
+        )
+        .await;
+    stop.store(true, Ordering::SeqCst);
+    let (index_error, changes) = poller.await?;
+    let mut result = outcome?;
+    let fresh = fresh_level(&result, &changes, wait as f64);
+    result["cache"] =
+        json!({"wait_seconds":wait,"index_error":index_error,"fresh":fresh,"observations":changes});
+    Ok(result)
+}
+
+/// First observed cache level whose file is not older than the edit (the
+/// staleness rule of `Cache::read`), within `wait` seconds of the write.
+pub fn fresh_level(result: &Value, changes: &[Value], wait: f64) -> Value {
+    const EPOCH_2001: f64 = 978307200.0;
+    let Some(write) = result["write_returned"].as_f64().map(|t| t + EPOCH_2001) else {
+        return Value::Null;
+    };
+    let edit = result["last_edit_after"]
+        .as_f64()
+        .map_or(write, |t| t + EPOCH_2001);
+    for change in changes {
+        let at = change["unix"].as_f64().unwrap_or(0.0);
+        if at - write > wait {
+            break;
+        }
+        let hit = change["levels"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|l| l["modified"].as_f64().is_some_and(|m| m >= edit));
+        if let Some(level) = hit {
+            return json!({"ms":((at - write) * 1000.0).max(0.0),"edge":level["edge"],"width":level["width"],"height":level["height"]});
+        }
+    }
+    Value::Null
+}
+
+/// Diagnostic for `lightroom-mcp bench-previews`: Lua times the SDK route on
+/// its own, then each cache read is timed here with no race. Read-only.
+pub async fn benchmark(jobs: &Jobs, limit: u64, edges: Vec<u64>) -> Result<Value> {
+    let catalog = connected_catalog(jobs).await?;
+    let seconds = (limit * edges.len() as u64 * 17 + 60).min(1700);
+    let mut result = jobs
+        .bridge
+        .call_id(
+            &uuid::Uuid::new_v4().to_string(),
+            "_benchmark_previews",
+            json!({"catalog_id":catalog,"limit":limit,"edges":edges}),
+            seconds,
+        )
+        .await?;
+    let input = result.clone();
+    let rows = tokio::task::spawn_blocking(move || -> Vec<Value> {
+        let path = Path::new(input["catalog_path"].as_str().unwrap_or(""));
+        let opened = Instant::now();
+        let mut cache = Cache::open(path).map_err(|e| e.to_string());
+        let open_ms = opened.elapsed().as_secs_f64() * 1000.0;
+        let photos = input["photos"].as_array().cloned().unwrap_or_default();
+        photos
+            .iter()
+            .map(|photo| {
+                let cell = json!({"photo_ref":photo["photo_ref"],"last_edit_time":photo["last_edit_time"]});
+                let reads = edges
+                    .iter()
+                    .map(|&edge| {
+                        let started = Instant::now();
+                        let read = match cache.as_mut() {
+                            Ok(c) => c.read(&cell, edge as u32).map_err(|e| e.to_string()),
+                            Err(e) => Err(e.clone()),
+                        };
+                        let ms = started.elapsed().as_secs_f64() * 1000.0;
+                        match read {
+                            Ok(hit) => {
+                                let level = &hit.result["cache"];
+                                json!({"requested_edge":edge,"hit":true,"ms":ms,
+                                    "level_width":level["input_width"],"level_height":level["input_height"],"level_bytes":level["input_bytes"],
+                                    "width":hit.result["width"],"height":hit.result["height"],"bytes":hit.result["bytes"]})
+                            }
+                            Err(e) => json!({"requested_edge":edge,"hit":false,"ms":ms,"error":e}),
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                json!({"index_open_ms":open_ms,"reads":reads})
+            })
+            .collect()
+    })
+    .await?;
+    for (photo, cache) in result["photos"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+        .zip(rows)
+    {
+        photo["cache"] = cache;
+    }
+    Ok(result)
 }
 
 #[derive(Debug, PartialEq)]
@@ -237,6 +470,51 @@ impl Cache {
         ensure!(version == 13.0, "Unsupported preview cache schema");
         Ok(Self { root, db })
     }
+    /// Index lookup and file stat only: (edge, width, height, modified unix seconds) per level.
+    fn probe(&self, id: i64) -> Result<Vec<(u32, u32, u32, f64)>> {
+        let entry = self.entry(id)?;
+        ensure!(
+            entry.uuid.len() == 36
+                && uuid::Uuid::parse_str(&entry.uuid).is_ok()
+                && entry.digest.len() == 32
+                && entry.digest.bytes().all(|b| b.is_ascii_hexdigit()),
+            "Invalid cache identity"
+        );
+        let mut statement = self.db.prepare(
+            "SELECT CAST(longDimension AS INTEGER),CAST(width AS INTEGER),CAST(height AS INTEGER) FROM PyramidLevel WHERE uuid=? AND digest=? AND longDimension<=16384 ORDER BY longDimension",
+        )?;
+        let levels = statement
+            .query_map(rusqlite::params![entry.uuid, entry.digest], |r| {
+                Ok((
+                    r.get::<_, u32>(0)?,
+                    r.get::<_, u32>(1)?,
+                    r.get::<_, u32>(2)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(levels
+            .into_iter()
+            .filter_map(|(edge, width, height)| {
+                let path = self
+                    .root
+                    .join(&entry.uuid[..1])
+                    .join(&entry.uuid[..4])
+                    .join(format!("{}-{}_{}", entry.uuid, entry.digest, edge))
+                    .canonicalize()
+                    .ok()?;
+                if !path.starts_with(&self.root) {
+                    return None;
+                }
+                let modified = fs::metadata(path).ok()?.modified().ok()?;
+                Some((
+                    edge,
+                    width,
+                    height,
+                    modified.duration_since(UNIX_EPOCH).ok()?.as_secs_f64(),
+                ))
+            })
+            .collect())
+    }
     fn entry(&self, id: i64) -> Result<Entry> {
         Ok(self.db.query_row(
             "SELECT uuid,digest,orientation FROM ImageCacheEntry WHERE imageId=?",
@@ -253,11 +531,7 @@ impl Cache {
     fn read(&mut self, cell: &Value, size: u32) -> Result<CachedPreview> {
         let started = Instant::now();
         let reference = cell["photo_ref"].as_str().context("Unresolved photo")?;
-        let id: i64 = reference
-            .rsplit_once(':')
-            .context("Invalid photo reference")?
-            .1
-            .parse()?;
+        let id = local_id(&cell["photo_ref"]).context("Invalid photo reference")?;
         let entry = self.entry(id)?;
         ensure!(
             entry.uuid.len() == 36
@@ -450,7 +724,8 @@ mod tests {
                                 crate::thumbnail::encode(&RgbImage::new(200, 100), None, 512)
                                     .unwrap();
                             if action == "get_photo_preview" {
-                                json!({"photo_ref":"catalog:1","source":"thumbnail","freshness":"unverified","width":200,"height":100,
+                                json!({"photo_ref":"1","filename":"a.dng","source":"thumbnail","freshness":"unverified","width":200,"height":100,
+                                    "last_edit_time":0,"timings_ms":{"thumbnail":5},"thumbnail_attempts":[{"requested_edge":512}],
                                     "image":{"mime_type":"image/jpeg","data":STANDARD.encode(jpeg)}})
                             } else {
                                 let folder = p
@@ -459,7 +734,8 @@ mod tests {
                                     .join(args["sheet_id"].as_str().unwrap())
                                     .join(args["request_id"].as_str().unwrap());
                                 crate::config::atomic_write(&folder.join("1.jpg"), &jpeg).unwrap();
-                                json!({"cells":[{"number":1,"photo_ref":"catalog:2","status":"ok","source":"thumbnail","freshness":"unverified"}]})
+                                json!({"cells":[{"number":1,"photo_ref":"2","filename":"b.dng","rating":3,"status":"ok","source":"thumbnail","freshness":"unverified",
+                                    "width":200,"height":100,"last_edit_time":0,"timings_ms":{"thumbnail":5},"thumbnail_attempts":[{"requested_edge":512}]}]})
                             }
                         }
                         _ => panic!("Unexpected Lightroom action {action}"),
@@ -481,13 +757,30 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(frame["freshness"], "unverified");
+        // Diagnostics stay out of a successful preview.
+        for key in [
+            "last_edit_time",
+            "timings_ms",
+            "thumbnail_attempts",
+            "bytes",
+        ] {
+            assert!(frame.get(key).is_none(), "{key}");
+        }
+        assert_eq!(frame["filename"], "a.dng");
         let sheet = crate::contact_sheet::create(
             &jobs,
-            json!({"catalog_id":"catalog","photo_refs":["catalog:2"]}),
+            json!({"catalog_id":"catalog","photo_refs":["2"],"page_size":5}),
         )
         .await
         .unwrap();
-        assert_eq!(sheet["cells"][0]["photo_ref"], "catalog:2");
+        // A successful cell is its reference and filename; freshness and source once.
+        assert_eq!(
+            sheet["cells"][0],
+            json!({"photo_ref":"2","filename":"b.dng"})
+        );
+        assert_eq!(sheet["freshness"], "unverified");
+        assert_eq!(sheet["source"], "thumbnail");
+        assert!(sheet["expires_at"].as_u64().unwrap() >= crate::now() + 3500);
         assert_eq!(
             responder.await.unwrap(),
             [
@@ -560,14 +853,13 @@ mod tests {
         let cache = temp.path().join("artifacts/thumbnail-cache");
         crate::config::private_dir(&temp.path().join("artifacts")).unwrap();
         crate::config::private_dir(&cache).unwrap();
-        // Seed the persisted v1 format with an SDK frame observed at edit time 0.
+        // Seed the persisted v2 format with an SDK frame observed at edit time 0.
         // Its pixels can still lag that edit; the cache never certifies freshness.
-        let key = crate::jobs::digest(&json!(["thumbnail-v1", "catalog:1", 0, 64]));
+        let key = crate::jobs::digest(&json!(["thumbnail-v2", "catalog", "1", 0, 64]));
         let jpeg = crate::thumbnail::encode(&RgbImage::new(16, 16), None, 64).unwrap();
         crate::config::atomic_json(&cache.join(format!("{key}.json")), &json!({"key":key,
-            "result":{"photo_ref":"catalog:1","last_edit_time":0,"width":16,"height":16},"jpeg":STANDARD.encode(jpeg)})).unwrap();
-        let info =
-            json!({"catalog_path":catalog,"cells":[{"photo_ref":"catalog:1","last_edit_time":0}]});
+            "result":{"photo_ref":"1","last_edit_time":0,"width":16,"height":16},"jpeg":STANDARD.encode(jpeg)})).unwrap();
+        let info = json!({"catalog_id":"catalog","catalog_path":catalog,"cells":[{"photo_ref":"1","last_edit_time":0}]});
         let read = || async {
             tokio::time::timeout(Duration::from_secs(3), async {
                 loop {

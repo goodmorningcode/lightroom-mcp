@@ -7,10 +7,13 @@ local function family(key)
     if key=='Look' or key:match('^CameraProfile') or key:match('^Profile') then return 'profile' end
     if key:match('^ToneCurve') or key:match('^Parametric') then return 'curves' end
     if key=='ProcessVersion' then return 'process_version' end
-    if key:match('^RedPrimary') or key:match('^GreenPrimary') or key:match('^BluePrimary') or key=='ShadowTint' then return 'calibration' end
+    if key:match('^RedPrimary') or key:match('^GreenPrimary') or key:match('^BluePrimary') or key=='ShadowTint'
+        or key=='RedHue' or key=='RedSaturation' or key=='GreenHue' or key=='GreenSaturation' or key=='BlueHue' or key=='BlueSaturation' then return 'calibration' end
+    if key:match('^ColorGrade') or key:match('^SplitToning') then return 'color_grading' end
+    if key:match('^GrayMixer') or key=='ConvertToGrayscale' or key=='EnableGrayscaleMix' then return 'black_white_mix' end
     if key:match('^Mask') or key:match('^Correction') or key:match('^Local') or key:match('^PaintBased') or key:match('^GradientBased') or key:match('^CircularGradientBased') then return 'local_corrections' end
-    if key:match('^Crop') or key:match('^Perspective') or key:match('^Upright') or key:match('^Lens') or key:match('^AutoLateralCA') or key=='StraightenAngle' then return 'geometry_optics' end
-    if key:match('^Grain') or key:match('^PostCropVignette') or key:match('^Vignette') or key:match('^Clarity') or key=='Texture' or key:match('^Sharpen') or key:match('^LuminanceNoise') or key:match('^ColorNoise') then return 'texture_detail' end
+    if key:match('^Crop') or key:match('^Perspective') or key:match('^Upright') or key:match('^Lens') or key:match('^AutoLateralCA') or key:match('^Defringe') or key=='VignetteAmount' or key=='VignetteMidpoint' or key=='StraightenAngle' then return 'geometry_optics' end
+    if key:match('^Grain') or key:match('^PostCropVignette') or key:match('^Clarity') or key=='Texture' or key:match('^Sharpen') or key:match('^LuminanceNoise') or key:match('^ColorNoise') then return 'texture_detail' end
     return 'other'
 end
 function E.summarize(settings)

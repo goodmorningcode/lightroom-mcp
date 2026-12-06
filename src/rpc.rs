@@ -139,7 +139,7 @@ async fn mailbox(
     wait: std::time::Duration,
     retain: bool,
 ) -> Result<Value> {
-    use crate::config::{atomic_json, check_mailbox_file};
+    use crate::config::{check_mailbox_file, ephemeral_json};
     use std::time::Instant;
     paths.load()?;
     ensure!(
@@ -159,7 +159,9 @@ async fn mailbox(
     } else {
         vec![pending.clone(), response.clone()]
     });
-    atomic_json(&pending, &request)?;
+    // Not durable: a request lost to power failure was never executed (its client is
+    // gone too). The daemon's reply stays durable because rpc-receipt reads it.
+    ephemeral_json(&pending, &request)?;
     let start = Instant::now();
     loop {
         if response.exists() {
@@ -182,11 +184,7 @@ async fn mailbox(
                 "OUTCOME_UNKNOWN: request {id}. Inspect lightroom-mcp rpc-receipt {id}; do not blindly repeat a write."
             );
         }
-        tokio::time::sleep(std::time::Duration::from_millis(if retain {
-            50
-        } else {
-            20
-        }))
-        .await;
+        let ceiling = std::time::Duration::from_millis(50);
+        tokio::time::sleep(crate::bridge::receipt_poll(start.elapsed(), ceiling)).await;
     }
 }

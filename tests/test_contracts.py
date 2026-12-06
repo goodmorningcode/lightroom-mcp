@@ -13,7 +13,7 @@ BY_NAME = {t['name']: t for t in TOOLS}
 
 
 def test_tool_count():
-    assert len(BY_NAME) == len(TOOLS) == 54
+    assert len(BY_NAME) == len(TOOLS) == 62
 
 
 def test_single_source_is_reproducible():

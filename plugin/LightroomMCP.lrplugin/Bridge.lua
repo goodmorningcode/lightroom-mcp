@@ -160,6 +160,8 @@ function B.tick()
                             progress(id,request.action,success and 'completed' or 'failed')
                             local saved,saveError=Tasks.pcall(function()finish(id,claim,result,success)end)
                             if not saved and _G.LightroomMCPWorker then _G.LightroomMCPWorker.error=tostring(saveError) end
+                            -- A lock-blocked request may now be runnable; keep the fast poll.
+                            B.lastActivity=Date.currentTime()
                         end)
                         completed=true
                     end
@@ -177,6 +179,7 @@ function B.tick()
             state.operations[#state.operations+1]={operation_id=id,action=operation.action,phase=operation.phase,elapsed_seconds=os.time()-operation.started_at}
         end
     end
+    if completed then B.lastActivity=Date.currentTime() end
     U.check(not failed,'RECEIPT_FAILED','An operation receipt could not be saved. Its locks remain held; inspect disk space and permissions before recovery.')
     if count>0 then return 'working' end
     if orphan then return 'blocked_by_claim' end
@@ -189,13 +192,18 @@ function B.start()
         local ok,err=Tasks.pcall(function()
             U.check(File.exists(Path.child(B.root,'config.json'))=='file','NOT_INITIALIZED','Run lightroom-mcp init before enabling the plugin')
             for _,kind in ipairs({'requests','running','responses','cancel','native','native-results'}) do U.check(File.exists(B.dir(kind))=='directory','NOT_INITIALIZED','Missing private mailbox directory') end
-            local config=J.decode(U.read(Path.child(B.root,'config.json')));local poll=math.max(.01,math.min(.02,(config.poll_ms or 100)/1000))
+            local config=J.decode(U.read(Path.child(B.root,'config.json')))
+            -- Idle interval is config.json poll_ms (50-1000 ms, read at start). After any
+            -- request activity, poll every 5 ms for one second so follow-up calls of a
+            -- conversation turn are not each charged a full idle interval.
+            local idle=math.max(.05,math.min(1,(tonumber(config.poll_ms) or 50)/1000))
             while state.running do
                 local success,result=Tasks.pcall(B.tick)
                 state.status=success and result or 'error'
                 if success then state.error=nil else state.error=tostring(result) end
                 -- Local diagnostics omit incoming payloads, images and credentials.
-                Tasks.sleep(success and poll or 1)
+                local recent=B.lastActivity and Date.currentTime()-B.lastActivity<1
+                Tasks.sleep(not success and 1 or recent and .005 or idle)
             end
         end)
         if not ok then state.status='error';state.error=tostring(err) end

@@ -14,9 +14,54 @@ local function snapshot(photo,label)
     local name=(label or 'Before Lightroom MCP edit')..' '..os.date('!%Y-%m-%dT%H:%M:%SZ')..' '..UUID.generateUUID()
     photo:createDevelopSnapshot(name,false);return name
 end
+local function snapshots(photo)
+    local out=J.array()
+    for _,item in ipairs(photo:getDevelopSnapshots() or {}) do
+        out[#out+1]={snapshot_id=tostring(item.snapshotID),name=item.name or item.snapshotName or J.null,sdk_id=item.snapshotID}
+    end
+    return out
+end
+local function public(rows)
+    local out=J.array();for _,row in ipairs(rows) do out[#out+1]={snapshot_id=row.snapshot_id,name=row.name} end;return out
+end
+local function findSnapshot(photo,id)
+    for _,row in ipairs(snapshots(photo)) do if row.snapshot_id==id then return row end end
+    U.fail('SNAPSHOT_NOT_FOUND','No snapshot '..id..' on this photo; list_snapshots shows current IDs')
+end
 function D.snapshot(a)
     local c=C.active(a);local p=C.resolve(c,a.photo_id);local name
-    C.write(c,'Create Develop snapshot',function()name=snapshot(p,a.name)end);return {photo_ref=C.ref(c,p),name=name}
+    C.write(c,'Create Develop snapshot',function()name=snapshot(p,a.name)end)
+    local result={photo_ref=C.ref(c,p),name=name}
+    local ok,rows=import('LrTasks').pcall(snapshots,p)
+    if ok then for _,row in ipairs(rows) do if row.name==name then result.snapshot_id=row.snapshot_id end end end
+    return result
+end
+function D.snapshots(a)
+    local c=C.active(a);local p=C.resolve(c,a.photo_id)
+    return {photo_ref=C.ref(c,p),snapshots=public(snapshots(p))}
+end
+-- Lightroom shows these names in the History panel so photographers can see what was done.
+local HISTORY_GROUPS={
+    {'lens and geometry',function(k)return k:match('^Crop') or k:match('^Perspective') or k:match('^Lens') or k:match('^Defringe') or k=='AutoLateralCA' or k=='VignetteAmount' or k=='VignetteMidpoint' end},
+    {'color grading',function(k)return k:match('^ColorGrade') or k:match('^SplitToning') end},
+    {'B&W mix',function(k)return k:match('^GrayMixer') or k=='ConvertToGrayscale' end},
+    {'calibration',function(k)return k=='ShadowTint' or k:match('^RedHue') or k:match('^RedSat') or k:match('^GreenHue') or k:match('^GreenSat') or k:match('^BlueHue') or k:match('^BlueSat') end},
+    {'detail',function(k)return k:match('^Sharpen') or k=='Sharpness' or k:match('Noise') or k=='LuminanceSmoothing' end},
+    {'effects',function(k)return k:match('^PostCropVignette') or k:match('^Grain') end},
+    {'color',function(k)return k=='WhiteBalance' or k=='Temperature' or k=='Tint' or k=='Vibrance' or k=='Saturation' or k:match('Adjustment') or k:match('^ToneCurvePV2012%u') end},
+    {'tone',function()return true end},
+}
+function D.historyName(settings)
+    local found,labels={},{}
+    for key in pairs(settings) do
+        for i,group in ipairs(HISTORY_GROUPS) do if group[2](key) then found[i]=true;break end end
+    end
+    for i,group in ipairs(HISTORY_GROUPS) do if found[i] then labels[#labels+1]=group[1] end end
+    -- Readers expect basic tone first.
+    if found[#HISTORY_GROUPS] then table.remove(labels);table.insert(labels,1,'tone') end
+    if #labels>3 then labels={labels[1],labels[2],'more'} end
+    local text=#labels>1 and table.concat(labels,', ',1,#labels-1)..' and '..labels[#labels] or (labels[1] or 'settings')
+    return 'Lightroom MCP: '..text
 end
 local function mutate(c,photos,a,prepare,apply,ctx,expectedFor)
     local Tasks=import 'LrTasks'
@@ -31,7 +76,7 @@ local function mutate(c,photos,a,prepare,apply,ctx,expectedFor)
     local function read(p)return measure('settings_read',state,p)end
     local report=ctx and ctx.progress or function()end
     local function checkpoint(...)if ctx and ctx.checkpoint then return measure('checkpoint',ctx.checkpoint,...) end end
-    local size=a.chunk_size or 50;local results=J.array();local updated=0;local resultBytes=0
+    local size=a.chunk_size or 50;local results=J.array();local updated=0
     report('read_settings')
     -- Whole-request preflight precedes every snapshot or mutation.
     local allPhotos=photos;photos={};local rejected={}
@@ -40,7 +85,7 @@ local function mutate(c,photos,a,prepare,apply,ctx,expectedFor)
     local initial={}
     local function expected(p)return expectedFor and expectedFor(p) or a.expected_settings end
     local singleFast=#allPhotos==1 and not automatic and not expected(allPhotos[1]) and not snapshots
-    local singlePrepared
+    local singlePrepared,singleCurrent
     for _,p in ipairs(allPhotos) do
         local ok,err=Tasks.pcall(function()
             local current=(prepare or automatic or expected(p)) and read(p)
@@ -48,7 +93,7 @@ local function mutate(c,photos,a,prepare,apply,ctx,expectedFor)
             if automatic then initial[p]=current end
             if prepare then
                 local value=measure('validate_prepare',prepare,current,p)
-                if singleFast then singlePrepared=value end
+                if singleFast then singlePrepared,singleCurrent=value,current end
             end
         end)
         if ok then photos[#photos+1]=p
@@ -65,25 +110,30 @@ local function mutate(c,photos,a,prepare,apply,ctx,expectedFor)
                 stopped='cancelled';stopError=tostring(err);break
             end
         end
-        local rows,prepared=J.array(),{}
+        -- before[i] is the baseline for the reported changed keys.
+        local rows,prepared,before=J.array(),{},{}
         local ok,err=Tasks.pcall(function()
             for i=first,last do
-                if singleFast then prepared[i]=singlePrepared or {}
+                if singleFast then prepared[i]=singlePrepared or {};before[i]=singleCurrent
                 else
                     local current=(prepare or expected(photos[i])) and read(photos[i])
+                    before[i]=current or nil
                     U.expect(current,expected(photos[i]))
                     prepared[i]=prepare and measure('validate_prepare',prepare,current,photos[i]) or {}
                 end
-                rows[#rows+1]={photo_ref=C.ref(c,photos[i]),status='unattempted',snapshot_name=J.null}
+                rows[#rows+1]={photo_ref=C.ref(c,photos[i]),status='unattempted'}
             end
         end)
         if not ok then
             if #results==0 then error(err,0) end
             stopped='partial';stopError=tostring(err)
-            rows=J.array();for i=first,last do rows[#rows+1]={photo_ref=C.ref(c,photos[i]),status='unattempted',message=stopError,snapshot_name=J.null} end
+            rows=J.array();for i=first,last do rows[#rows+1]={photo_ref=C.ref(c,photos[i]),status='unattempted',message=stopError} end
             checkpoint(chunk,'completed',rows);for _,row in ipairs(rows) do results[#results+1]=row end;break
         end
-        checkpoint(chunk,'prepared',rows)
+        -- Without snapshots nothing happens between 'prepared' and 'applying', so a
+        -- one-photo request writes only the 'applying' marker; the running claim
+        -- already blocks writes after a crash before that marker.
+        if snapshots or #allPhotos>1 then checkpoint(chunk,'prepared',rows) end
         if snapshots then
             report('snapshot')
             local good,problem=Tasks.pcall(function()C.write(c,'Lightroom MCP safety snapshots',function()
@@ -104,7 +154,8 @@ local function mutate(c,photos,a,prepare,apply,ctx,expectedFor)
             -- Develop reads must stay outside catalog write access. This is an
             -- optimistic check, not exclusion of a later manual/plugin race.
             for i=first,last do
-                local current=(automatic or expected(photos[i])) and read(photos[i])
+                local current=before[i]
+                if automatic or expected(photos[i]) or not current then current=read(photos[i]);before[i]=current end
                 if automatic then
                     U.check(U.equal(initial[photos[i]],current),'STALE_EDIT','Photo changed while this edit was being prepared')
                 end
@@ -140,57 +191,125 @@ local function mutate(c,photos,a,prepare,apply,ctx,expectedFor)
         end
         timing.readback=(timing.readback or 0)+math.max(0,(Date.currentTime()-readbackStarted)*1000)
         checkpoint(chunk,'completed',compact)
+        -- Readback is reported as the keys that changed, never complete state.
         for i=first,last do
-            local row=rows[i-first+1];local value=settings[i]
-            if value then
-                local bytes=#measure('readback_encoding',J.encode,value)
-                if resultBytes+bytes<4*1024*1024 then row.settings=value;resultBytes=resultBytes+bytes else row.settings_omitted=true end
-            end
+            local row=rows[i-first+1]
+            if settings[i] and before[i] then row.changed=measure('readback_diff',U.changed,before[i],settings[i]) end
             results[#results+1]=row
         end
         if stopped then break end
     end
-    for i=#results+1,#photos do results[#results+1]={photo_ref=C.ref(c,photos[i]),status='unattempted',snapshot_name=J.null} end
+    for i=#results+1,#photos do results[#results+1]={photo_ref=C.ref(c,photos[i]),status='unattempted'} end
     local byRef={};for _,row in ipairs(results) do byRef[row.photo_ref]=row end
     local ordered=J.array()
     for _,p in ipairs(allPhotos) do local ref=C.ref(c,p);ordered[#ordered+1]=byRef[ref] or rejected[ref] end
     timing.total=math.max(0,(Date.currentTime()-started)*1000)
-    return {updated=updated,photos=ordered,error=stopError,state=stopped or (next(rejected) and 'partial' or 'completed'),operation_id=ctx and ctx.operation_id,chunk_size=size,timings_ms=timing}
+    return {updated=updated,photos=ordered,error=stopError,state=stopped or (next(rejected) and 'partial' or 'completed'),operation_id=ctx and ctx.operation_id,chunk_size=size,timings_ms=timing,detail=a.detail}
 end
+-- Public write result: photos sharing status, changed keys and error are one
+-- entry. Operation ID, per-input mapping and diagnostics appear only when an
+-- input was not cleanly applied, or with detail=true.
+local DETAIL_ONLY={'chunk_size','timings_ms','look','preset','snapshot','history_name'}
 local function mapped(result,batch)
-    local byRef={};for _,row in ipairs(result.photos) do byRef[row.photo_ref]=row end
+    local clean=result.state=='completed';local inputs
+    if batch then
+        local byRef={};for _,row in ipairs(result.photos) do byRef[row.photo_ref]=row end
+        inputs=J.array()
+        for _,item in ipairs(batch.items) do
+            local row=U.clone(item);local outcome=byRef[item.photo_ref]
+            if outcome then row.status=item.duplicate and 'skipped' or outcome.status;row.outcome=outcome.status end
+            if not outcome then result.state='partial' end
+            if not outcome or item.duplicate or outcome.status~='applied' then clean=false end
+            inputs[#inputs+1]=row
+        end
+    end
+    local out={state=result.state,updated=result.updated,error=result.error}
+    local rows,snapshots=J.array(),{}
+    for _,row in ipairs(result.photos) do
+        if row.snapshot_name then snapshots[row.photo_ref]=row.snapshot_name end
+        if row.status~='applied' then clean=false end
+        rows[#rows+1]={photo_ref=row.photo_ref,status=row.status,changed=row.changed,error=row.error,message=row.message}
+    end
+    out.results=U.group(rows)
+    if next(snapshots) then out.snapshots=snapshots end
+    if result.detail or not clean then out.operation_id=result.operation_id;out.input_results=inputs end
+    if result.detail then for _,k in ipairs(DETAIL_ONLY) do out[k]=result[k] end end
+    return out
+end
+local typed
+-- Compact Develop state: what an editor needs to judge a photo, not the full
+-- SDK table. Typed keys are reported only where they differ from Lightroom's
+-- default (develop.json neutral); keys without a neutral are always reported.
+local CROP={'CropLeft','CropTop','CropRight','CropBottom','CropAngle'}
+local CURVES={'ToneCurveName2012','ToneCurvePV2012','ToneCurvePV2012Red','ToneCurvePV2012Green','ToneCurvePV2012Blue'}
+local MASK_LISTS={'MaskGroupBasedCorrections','PaintBasedCorrections','GradientBasedCorrections','CircularGradientBasedCorrections'}
+-- Present on unedited photos (as-shot white balance, import lens defaults).
+local NOT_EDITS={Temperature=true,Tint=true,LensProfileEnable=true,AutoLateralCA=true}
+function D.compact(s)
+    typed=typed or J.decode(U.read(Path.child(_PLUGIN.path,'develop.json'))).properties
+    local values,edited={},false;local mono=s.ConvertToGrayscale==true
+    for key,def in pairs(typed) do
+        local v=s[key]
+        -- B&W mix values have no effect on colour photos.
+        if v~=nil and v~=J.null and not(def.neutral~=nil and U.equal(v,def.neutral)) and (mono or not key:match('^GrayMixer')) then
+            values[key]=U.clone(v);edited=edited or not NOT_EDITS[key]
+        end
+    end
+    local out={settings=values,mono=mono or nil}
+    if type(s.CameraProfile)=='string' then out.profile=s.CameraProfile end
+    if type(s.Look)=='table' and type(s.Look.Name)=='string' and s.Look.Name~=out.profile then out.look=s.Look.Name end
+    for _,k in ipairs(CROP) do if values[k]~=nil then out.crop=true end end
+    for _,k in ipairs(CURVES) do if values[k]~=nil then out.curve=true end end
+    local masks=0;for _,k in ipairs(MASK_LISTS) do if type(s[k])=='table' then masks=masks+#s[k] end end
+    if masks>0 then out.masks=masks;edited=true end
+    out.edited=edited or nil
+    return out
+end
+local function view(a,settings)
+    if a.detail then return {settings=settings} end
+    if a.keys then local out={};for _,k in ipairs(a.keys) do out[k]=settings[k] end;return {settings=out} end
+    return D.compact(settings)
+end
+function D.get(a)
+    local c=C.active(a)
+    if a.photo_id then local p=C.resolve(c,a.photo_id);local out=view(a,state(p));out.photo_ref=C.ref(c,p);return out end
+    local batch=C.resolveMany(c,a.photo_ids,{allow_partial=a.allow_partial})
+    local result={photos=J.array(),state='completed'};local bytes=0;local clean=true
+    local Tasks=import 'LrTasks'
+    for _,p in ipairs(batch.photos) do
+        local row={photo_ref=C.ref(c,p)}
+        local ok,value,size=Tasks.pcall(function()local out=view(a,state(p));return out,#J.encode(out)end)
+        if ok then
+            if bytes+size<=4*1024*1024 then for k,v in pairs(value) do row[k]=v end;row.status=a.detail and 'read' or nil;bytes=bytes+size
+            else row.status='omitted';row.settings_omitted=true;row.message='Settings budget reached; retry this photo in a smaller batch' end
+        else row.status='failed';row.message=tostring(value) end
+        if row.status and row.status~='read' then result.state='partial' end
+        result.photos[#result.photos+1]=row
+    end
+    -- The per-input mapping is only news when an input was not read exactly once.
+    for _,item in ipairs(batch.items) do if item.status~='resolved' or item.duplicate then clean=false end end
+    local rows=result.photos
+    -- Photos in identical state are reported once (detail keeps one row per photo).
+    if not a.detail then
+        local read=J.array();for _,row in ipairs(rows) do if not row.status then read[#read+1]=row end end
+        result.common=U.hoist(read,'settings');result.photos=nil;result.results=U.group(rows)
+    end
+    if not(a.detail or not clean or result.state~='completed') then return result end
+    local byRef={};for _,row in ipairs(rows) do byRef[row.photo_ref]=row end
     result.input_results=J.array()
     for _,item in ipairs(batch.items) do
         local row=U.clone(item);local outcome=byRef[item.photo_ref]
-        if outcome then row.status=item.duplicate and 'skipped' or outcome.status;row.outcome=outcome.status end
-        if not outcome then result.state='partial' end
+        if outcome then local status=outcome.status or 'read';row.status=item.duplicate and 'skipped' or status;row.outcome=status
+        else result.state='partial' end
         result.input_results[#result.input_results+1]=row
     end
     return result
 end
-function D.get(a)
-    local c=C.active(a)
-    if a.photo_id then local p=C.resolve(c,a.photo_id);return {photo_ref=C.ref(c,p),settings=state(p)} end
-    local batch=C.resolveMany(c,a.photo_ids,{allow_partial=a.allow_partial})
-    local result={photos=J.array(),state='completed'};local bytes=0
-    local Tasks=import 'LrTasks'
-    for _,p in ipairs(batch.photos) do
-        local row={photo_ref=C.ref(c,p)}
-        local ok,value,size=Tasks.pcall(function()local settings=state(p);return settings,#J.encode(settings)end)
-        if ok then
-            if bytes+size<=4*1024*1024 then row.status='read';row.settings=value;bytes=bytes+size
-            else row.status='omitted';row.settings_omitted=true;row.message='Settings budget reached; retry this photo in a smaller batch' end
-        else row.status='failed';row.message=tostring(value) end
-        if row.status~='read' then result.state='partial' end
-        result.photos[#result.photos+1]=row
-    end
-    return mapped(result,batch)
-end
 function D.set(a,ctx)
     local c=C.active(a)
-    local function apply(photo,settings)photo:applyDevelopSettings(settings)end
+    local function apply(photo,settings)photo:applyDevelopSettings(settings,D.historyName(settings))end
     if a.photo_id then
-        return mutate(c,{C.resolve(c,a.photo_id)},a,function(current)V.edit(current,a.settings);return U.sdk(a.settings)end,apply,ctx)
+        return mapped(mutate(c,{C.resolve(c,a.photo_id)},a,function(current)V.edit(current,a.settings);return U.sdk(a.settings)end,apply,ctx))
     end
     local selectors=J.array();for _,edit in ipairs(a.edits) do selectors[#selectors+1]=edit.photo_ref end
     local batch=C.resolveMany(c,selectors,{allow_partial=a.allow_partial});local edits={}
@@ -211,7 +330,7 @@ function D.copy(a,ctx)
     end
     local batch=C.resolveMany(c,a.target_ids,{allow_partial=a.allow_partial});local photos=batch.photos
     for _,p in ipairs(photos) do U.check(p~=source,'INVALID_TARGET','Source must not also be a target') end
-    return mapped(mutate(c,photos,a,function(current)V.edit(current,settings);return U.sdk(settings)end,function(photo,value)photo:applyDevelopSettings(value)end,ctx),batch)
+    return mapped(mutate(c,photos,a,function(current)V.edit(current,settings);return U.sdk(settings)end,function(photo,value)photo:applyDevelopSettings(value,'Lightroom MCP: copy '..(a.settings and D.historyName(value):sub(16) or 'all settings'))end,ctx),batch)
 end
 local function entries(scope)
     local out={}
@@ -295,4 +414,44 @@ function D.apply(a,ctx)
     end,ctx)
     result.preset=summary(e);return mapped(result,batch)
 end
+local AUTO_KEYS={tone={'AutoTone','Exposure2012','Contrast2012','Highlights2012','Shadows2012','Whites2012','Blacks2012','Vibrance','Saturation'},
+    white_balance={'WhiteBalance','Temperature','Tint'}}
+function D.auto(a,ctx)
+    U.check(a.tone==true or a.white_balance==true,'INVALID_ARGUMENT','Set tone and/or white_balance to true')
+    local c=C.active(a);local batch=C.resolveMany(c,a.photo_ids or {a.photo_id},{allow_partial=a.allow_partial})
+    local settings,keys,names={},{},{}
+    if a.tone then settings.AutoTone=true;names[#names+1]='tone';for _,k in ipairs(AUTO_KEYS.tone) do keys[#keys+1]=k end end
+    if a.white_balance then settings.WhiteBalance='Auto';names[#names+1]='white balance';for _,k in ipairs(AUTO_KEYS.white_balance) do keys[#keys+1]=k end end
+    local history='Lightroom MCP: auto '..table.concat(names,' and ')
+    local result=mutate(c,batch.photos,a,function()return {} end,function(photo)
+        -- Third argument flattens Auto into concrete slider values immediately (no UI).
+        photo:applyDevelopSettings(U.sdk(settings),history,true)
+    end,ctx)
+    for _,row in ipairs(result.photos) do
+        local any=false;for _,k in ipairs(keys) do if row.changed and row.changed[k]~=nil then any=true end end
+        if row.status=='applied' and not any then row.message='No Auto-related value changed: Lightroom kept the current values or did not compute Auto for this file. Inspect before retrying.' end
+    end
+    result.history_name=history
+    return mapped(result,batch)
+end
+function D.applySnapshot(a,ctx)
+    local c=C.active(a);local p=C.resolve(c,a.photo_id);local chosen
+    local result=mutate(c,{p},a,function()chosen=findSnapshot(p,a.snapshot_id);return {} end,function(photo)
+        photo:applyDevelopSnapshot(chosen.sdk_id)
+    end,ctx)
+    result.snapshot={snapshot_id=chosen and chosen.snapshot_id or a.snapshot_id,name=chosen and chosen.name or J.null}
+    return mapped(result)
+end
+function D.deleteSnapshot(a)
+    U.check(a.confirm==true,'CONFIRMATION_REQUIRED','Deleting a snapshot requires confirm=true')
+    local c=C.active(a);local p=C.resolve(c,a.photo_id);local chosen=findSnapshot(p,a.snapshot_id)
+    C.write(c,'Lightroom MCP: delete snapshot',function()p:deleteDevelopSnapshot(chosen.sdk_id)end)
+    local remaining=snapshots(p)
+    for _,row in ipairs(remaining) do
+        U.check(row.snapshot_id~=chosen.snapshot_id,'DELETE_UNVERIFIED','Lightroom still lists this snapshot after deletion; inspect before retrying')
+    end
+    return {photo_ref=C.ref(c,p),deleted={snapshot_id=chosen.snapshot_id,name=chosen.name},snapshots=public(remaining)}
+end
+-- The one guarded write path, shared with Looks.lua (apply_look).
+D.guarded=mutate;D.mapped=mapped
 return D

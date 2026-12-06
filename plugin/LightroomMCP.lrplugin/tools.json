@@ -37,7 +37,7 @@
   },
   {
     "name": "search_photos",
-    "description": "Search Lightroom using SDK filters. Returns stable query_id for paging; cached membership expires after 5 minutes.",
+    "description": "Search Lightroom; all filters combine (AND). Returns stable query_id for paging; cached membership expires after 60 minutes.",
     "backend": "lightroom",
     "write": false,
     "inputSchema": {
@@ -48,6 +48,23 @@
           "minLength": 1,
           "maxLength": 4096,
           "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "path",
+              "dimensions",
+              "format",
+              "title",
+              "copy_name"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 5,
+          "uniqueItems": true,
+          "description": "Extra row facts. A folder shared by every row is reported once."
         },
         "filename": {
           "type": "string",
@@ -70,6 +87,11 @@
           "minimum": 0,
           "maximum": 5
         },
+        "min_rating": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5
+        },
         "start_date": {
           "type": "string",
           "minLength": 10,
@@ -79,6 +101,127 @@
           "type": "string",
           "minLength": 10,
           "maxLength": 10
+        },
+        "camera": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "lens": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "iso": {
+          "type": "object",
+          "properties": {
+            "min": {
+              "type": "number"
+            },
+            "max": {
+              "type": "number"
+            }
+          },
+          "additionalProperties": false,
+          "minProperties": 1
+        },
+        "focal_length": {
+          "type": "object",
+          "properties": {
+            "min": {
+              "type": "number"
+            },
+            "max": {
+              "type": "number"
+            }
+          },
+          "additionalProperties": false,
+          "minProperties": 1
+        },
+        "aperture": {
+          "type": "object",
+          "properties": {
+            "min": {
+              "type": "number"
+            },
+            "max": {
+              "type": "number"
+            }
+          },
+          "additionalProperties": false,
+          "minProperties": 1
+        },
+        "shutter": {
+          "type": "object",
+          "properties": {
+            "min": {
+              "type": "number"
+            },
+            "max": {
+              "type": "number"
+            }
+          },
+          "additionalProperties": false,
+          "minProperties": 1,
+          "description": "Seconds."
+        },
+        "flag": {
+          "type": "string",
+          "enum": [
+            "pick",
+            "reject",
+            "none"
+          ]
+        },
+        "color_label": {
+          "type": "string",
+          "enum": [
+            "red",
+            "yellow",
+            "green",
+            "blue",
+            "purple",
+            "none"
+          ]
+        },
+        "edited": {
+          "type": "boolean"
+        },
+        "file_type": {
+          "type": "string",
+          "enum": [
+            "raw",
+            "dng",
+            "jpeg",
+            "tiff",
+            "heic",
+            "psd",
+            "video"
+          ]
+        },
+        "virtual_copy": {
+          "type": "boolean"
+        },
+        "folder": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Absolute folder path from list_folders."
+        },
+        "include_subfolders": {
+          "type": "boolean"
+        },
+        "collection_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "id from list_collections."
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Matches filename, title or caption."
         },
         "query_id": {
           "type": "string",
@@ -135,7 +278,7 @@
   },
   {
     "name": "get_selected_photos",
-    "description": "Read explicit selection only; no target returns an empty set. Returns target_photo_ref separately and query_id for frozen membership/target paging (5 minutes). Reuse exact references for follow-up edits.",
+    "description": "Read explicit selection only; no target returns an empty set. Returns target_photo_ref separately and query_id for frozen membership/target paging (60 minutes). Reuse exact references for follow-up edits.",
     "backend": "lightroom",
     "write": false,
     "inputSchema": {
@@ -156,6 +299,23 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 10000000
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "path",
+              "dimensions",
+              "format",
+              "title",
+              "copy_name"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 5,
+          "uniqueItems": true,
+          "description": "Extra row facts. A folder shared by every row is reported once."
         },
         "query_id": {
           "type": "string",
@@ -195,7 +355,7 @@
   },
   {
     "name": "get_photo_metadata",
-    "description": "Read EXIF, IPTC, GPS, keyword hierarchy, virtual-copy identity and Develop settings.",
+    "description": "Read EXIF, IPTC, GPS, keyword hierarchy, virtual-copy identity and a Develop summary.",
     "backend": "lightroom",
     "write": false,
     "inputSchema": {
@@ -211,7 +371,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
         },
         "profile": {
           "type": "string",
@@ -223,6 +383,23 @@
         },
         "include_develop": {
           "type": "boolean"
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "path",
+              "dimensions",
+              "format",
+              "title",
+              "copy_name"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 5,
+          "uniqueItems": true,
+          "description": "Extra row facts. A folder shared by every row is reported once."
         }
       },
       "required": [
@@ -274,7 +451,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
         },
         "size": {
           "type": "integer",
@@ -288,6 +465,10 @@
             "fast",
             "fresh"
           ]
+        },
+        "detail": {
+          "type": "boolean",
+          "description": "Also return diagnostics and per-input mapping."
         }
       },
       "required": [
@@ -341,7 +522,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 4096,
-            "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+            "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
           },
           "minItems": 1,
           "maxItems": 1000,
@@ -419,7 +600,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 4096,
-            "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+            "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
           },
           "minItems": 1,
           "maxItems": 1000,
@@ -502,7 +683,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 4096,
-            "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+            "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
           },
           "minItems": 1,
           "maxItems": 1000,
@@ -677,7 +858,7 @@
   },
   {
     "name": "list_collections",
-    "description": "List regular/smart collections and collection sets with disambiguating paths.",
+    "description": "List regular/smart collections and collection sets with id, kind and disambiguating paths; include_smart_rules adds smart-collection search descriptions.",
     "backend": "lightroom",
     "write": false,
     "inputSchema": {
@@ -688,6 +869,74 @@
           "minLength": 1,
           "maxLength": 4096,
           "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "include_smart_rules": {
+          "type": "boolean"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        }
+      },
+      "required": [
+        "catalog_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "list_folders",
+    "description": "List catalog folders depth-first with path, depth, child_count and photo_count, from the roots or parent. Default depth 2.",
+    "backend": "lightroom",
+    "write": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "parent": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "depth": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
         },
         "limit": {
           "type": "integer",
@@ -732,7 +981,7 @@
   },
   {
     "name": "create_collection",
-    "description": "Create a collection and missing parent sets. Never delete or merge existing objects.",
+    "description": "Create a collection (or kind=set, a collection set) and missing parent sets. Never delete or merge existing objects.",
     "backend": "lightroom",
     "write": true,
     "inputSchema": {
@@ -753,6 +1002,13 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "collection",
+            "set"
+          ]
         }
       },
       "required": [
@@ -811,7 +1067,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 4096,
-            "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+            "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
           },
           "minItems": 1,
           "maxItems": 1000,
@@ -875,7 +1131,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 4096,
-            "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+            "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
           },
           "minItems": 1,
           "maxItems": 1000,
@@ -942,6 +1198,23 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 10000000
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "path",
+              "dimensions",
+              "format",
+              "title",
+              "copy_name"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 5,
+          "uniqueItems": true,
+          "description": "Extra row facts. A folder shared by every row is reported once."
         }
       },
       "required": [
@@ -1046,7 +1319,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 4096,
-            "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+            "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
           },
           "minItems": 1,
           "maxItems": 1000,
@@ -1255,7 +1528,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 4096,
-            "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+            "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
           },
           "minItems": 1,
           "maxItems": 1000,
@@ -1319,7 +1592,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 4096,
-            "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+            "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
           },
           "minItems": 1,
           "maxItems": 1000,
@@ -1451,7 +1724,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 4096,
-            "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+            "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
           },
           "minItems": 1,
           "maxItems": 1000,
@@ -1566,7 +1839,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 4096,
-            "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+            "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
           },
           "minItems": 1,
           "maxItems": 1000,
@@ -1898,7 +2171,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
         },
         "preset_name": {
           "type": "string",
@@ -1910,8 +2183,20 @@
           "items": {
             "type": "string",
             "enum": [
+              "AutoLateralCA",
               "Blacks2012",
+              "BlueHue",
+              "BlueSaturation",
               "Clarity2012",
+              "ColorGradeBlending",
+              "ColorGradeGlobalHue",
+              "ColorGradeGlobalLum",
+              "ColorGradeGlobalSat",
+              "ColorGradeHighlightLum",
+              "ColorGradeMidtoneHue",
+              "ColorGradeMidtoneLum",
+              "ColorGradeMidtoneSat",
+              "ColorGradeShadowLum",
               "ColorNoiseReduction",
               "ColorNoiseReductionDetail",
               "ColorNoiseReductionSmoothness",
@@ -1922,11 +2207,27 @@
               "CropLeft",
               "CropRight",
               "CropTop",
+              "DefringeGreenAmount",
+              "DefringeGreenHueHi",
+              "DefringeGreenHueLo",
+              "DefringePurpleAmount",
+              "DefringePurpleHueHi",
+              "DefringePurpleHueLo",
               "Dehaze",
               "Exposure2012",
               "GrainAmount",
               "GrainFrequency",
               "GrainSize",
+              "GrayMixerAqua",
+              "GrayMixerBlue",
+              "GrayMixerGreen",
+              "GrayMixerMagenta",
+              "GrayMixerOrange",
+              "GrayMixerPurple",
+              "GrayMixerRed",
+              "GrayMixerYellow",
+              "GreenHue",
+              "GreenSaturation",
               "Highlights2012",
               "HueAdjustmentAqua",
               "HueAdjustmentBlue",
@@ -1937,7 +2238,9 @@
               "HueAdjustmentRed",
               "HueAdjustmentYellow",
               "LensManualDistortionAmount",
+              "LensProfileDistortionScale",
               "LensProfileEnable",
+              "LensProfileVignettingScale",
               "LuminanceAdjustmentAqua",
               "LuminanceAdjustmentBlue",
               "LuminanceAdjustmentGreen",
@@ -1962,11 +2265,16 @@
               "PerspectiveScale",
               "PerspectiveUpright",
               "PerspectiveVertical",
+              "PerspectiveX",
+              "PerspectiveY",
               "PostCropVignetteAmount",
               "PostCropVignetteFeather",
+              "PostCropVignetteHighlightContrast",
               "PostCropVignetteMidpoint",
               "PostCropVignetteRoundness",
               "PostCropVignetteStyle",
+              "RedHue",
+              "RedSaturation",
               "Saturation",
               "SaturationAdjustmentAqua",
               "SaturationAdjustmentBlue",
@@ -1976,11 +2284,17 @@
               "SaturationAdjustmentPurple",
               "SaturationAdjustmentRed",
               "SaturationAdjustmentYellow",
+              "ShadowTint",
               "Shadows2012",
               "SharpenDetail",
               "SharpenEdgeMasking",
               "SharpenRadius",
               "Sharpness",
+              "SplitToningBalance",
+              "SplitToningHighlightHue",
+              "SplitToningHighlightSaturation",
+              "SplitToningShadowHue",
+              "SplitToningShadowSaturation",
               "Temperature",
               "Texture",
               "Tint",
@@ -1990,12 +2304,14 @@
               "ToneCurvePV2012Green",
               "ToneCurvePV2012Red",
               "Vibrance",
+              "VignetteAmount",
+              "VignetteMidpoint",
               "WhiteBalance",
               "Whites2012"
             ]
           },
           "minItems": 1,
-          "maxItems": 82,
+          "maxItems": 125,
           "uniqueItems": true
         }
       },
@@ -2124,7 +2440,7 @@
   },
   {
     "name": "apply_develop_preset",
-    "description": "Apply an exact preset, with optional pre-edit snapshots and per-photo readback.",
+    "description": "Apply an exact preset, with optional pre-edit snapshots and per-photo readback of changed keys.",
     "backend": "lightroom",
     "write": true,
     "inputSchema": {
@@ -2142,7 +2458,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 4096,
-            "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+            "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
           },
           "minItems": 1,
           "maxItems": 1000,
@@ -2186,6 +2502,10 @@
         },
         "allow_partial": {
           "type": "boolean"
+        },
+        "detail": {
+          "type": "boolean",
+          "description": "Also return diagnostics and per-input mapping."
         }
       },
       "required": [
@@ -2249,7 +2569,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
         },
         "target_ids": {
           "type": "array",
@@ -2257,7 +2577,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 4096,
-            "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+            "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
           },
           "minItems": 1,
           "maxItems": 1000,
@@ -2268,8 +2588,20 @@
           "items": {
             "type": "string",
             "enum": [
+              "AutoLateralCA",
               "Blacks2012",
+              "BlueHue",
+              "BlueSaturation",
               "Clarity2012",
+              "ColorGradeBlending",
+              "ColorGradeGlobalHue",
+              "ColorGradeGlobalLum",
+              "ColorGradeGlobalSat",
+              "ColorGradeHighlightLum",
+              "ColorGradeMidtoneHue",
+              "ColorGradeMidtoneLum",
+              "ColorGradeMidtoneSat",
+              "ColorGradeShadowLum",
               "ColorNoiseReduction",
               "ColorNoiseReductionDetail",
               "ColorNoiseReductionSmoothness",
@@ -2280,11 +2612,27 @@
               "CropLeft",
               "CropRight",
               "CropTop",
+              "DefringeGreenAmount",
+              "DefringeGreenHueHi",
+              "DefringeGreenHueLo",
+              "DefringePurpleAmount",
+              "DefringePurpleHueHi",
+              "DefringePurpleHueLo",
               "Dehaze",
               "Exposure2012",
               "GrainAmount",
               "GrainFrequency",
               "GrainSize",
+              "GrayMixerAqua",
+              "GrayMixerBlue",
+              "GrayMixerGreen",
+              "GrayMixerMagenta",
+              "GrayMixerOrange",
+              "GrayMixerPurple",
+              "GrayMixerRed",
+              "GrayMixerYellow",
+              "GreenHue",
+              "GreenSaturation",
               "Highlights2012",
               "HueAdjustmentAqua",
               "HueAdjustmentBlue",
@@ -2295,7 +2643,9 @@
               "HueAdjustmentRed",
               "HueAdjustmentYellow",
               "LensManualDistortionAmount",
+              "LensProfileDistortionScale",
               "LensProfileEnable",
+              "LensProfileVignettingScale",
               "LuminanceAdjustmentAqua",
               "LuminanceAdjustmentBlue",
               "LuminanceAdjustmentGreen",
@@ -2320,11 +2670,16 @@
               "PerspectiveScale",
               "PerspectiveUpright",
               "PerspectiveVertical",
+              "PerspectiveX",
+              "PerspectiveY",
               "PostCropVignetteAmount",
               "PostCropVignetteFeather",
+              "PostCropVignetteHighlightContrast",
               "PostCropVignetteMidpoint",
               "PostCropVignetteRoundness",
               "PostCropVignetteStyle",
+              "RedHue",
+              "RedSaturation",
               "Saturation",
               "SaturationAdjustmentAqua",
               "SaturationAdjustmentBlue",
@@ -2334,11 +2689,17 @@
               "SaturationAdjustmentPurple",
               "SaturationAdjustmentRed",
               "SaturationAdjustmentYellow",
+              "ShadowTint",
               "Shadows2012",
               "SharpenDetail",
               "SharpenEdgeMasking",
               "SharpenRadius",
               "Sharpness",
+              "SplitToningBalance",
+              "SplitToningHighlightHue",
+              "SplitToningHighlightSaturation",
+              "SplitToningShadowHue",
+              "SplitToningShadowSaturation",
               "Temperature",
               "Texture",
               "Tint",
@@ -2348,12 +2709,14 @@
               "ToneCurvePV2012Green",
               "ToneCurvePV2012Red",
               "Vibrance",
+              "VignetteAmount",
+              "VignetteMidpoint",
               "WhiteBalance",
               "Whites2012"
             ]
           },
           "minItems": 1,
-          "maxItems": 82,
+          "maxItems": 125,
           "uniqueItems": true
         },
         "snapshot": {
@@ -2372,6 +2735,10 @@
         },
         "allow_partial": {
           "type": "boolean"
+        },
+        "detail": {
+          "type": "boolean",
+          "description": "Also return diagnostics and per-input mapping."
         }
       },
       "required": [
@@ -2408,7 +2775,7 @@
   },
   {
     "name": "set_develop_settings",
-    "description": "Apply strictly typed Develop settings with per-photo readback. Use photo_id/settings for one photo, or edits for up to 1000 distinct photos with different corrections in one call. Never combine these forms. Common recipes should use copy_develop_settings with explicit keys. Batches preflight before writing, reject duplicate targets, and retain partial/uncertain outcomes; inspect before retrying.",
+    "description": "Apply strictly typed Develop settings with per-photo readback. Includes Color Grading (ColorGrade* global/midtone/blending/luminance; shadow and highlight hue/saturation use SplitToningShadow*/SplitToningHighlight*, balance SplitToningBalance), Calibration (ShadowTint, Red/Green/Blue Hue/Saturation), lens corrections and defringe. GrayMixer* (B&W mix) only has a visible effect when ConvertToGrayscale is true. Point Color is not available. Each write is a named \"Lightroom MCP: ...\" History step. Use photo_id/settings for one photo, or edits for up to 1000 distinct photos with different corrections in one call. Never combine these forms. Common recipes should use copy_develop_settings with explicit keys. Batches preflight before writing, reject duplicate targets, and retain partial/uncertain outcomes; inspect before retrying. Results list changed keys, grouping photos with identical outcomes.",
     "backend": "lightroom",
     "write": true,
     "inputSchema": {
@@ -2424,17 +2791,77 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
         },
         "settings": {
           "type": "object",
           "properties": {
+            "AutoLateralCA": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1
+            },
             "Blacks2012": {
               "type": "number",
               "minimum": -100,
               "maximum": 100
             },
+            "BlueHue": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "BlueSaturation": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
             "Clarity2012": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "ColorGradeBlending": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "ColorGradeGlobalHue": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 360
+            },
+            "ColorGradeGlobalLum": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "ColorGradeGlobalSat": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "ColorGradeHighlightLum": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "ColorGradeMidtoneHue": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 360
+            },
+            "ColorGradeMidtoneLum": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "ColorGradeMidtoneSat": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "ColorGradeShadowLum": {
               "type": "number",
               "minimum": -100,
               "maximum": 100
@@ -2487,6 +2914,36 @@
               "minimum": 0,
               "maximum": 1
             },
+            "DefringeGreenAmount": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 20
+            },
+            "DefringeGreenHueHi": {
+              "type": "number",
+              "minimum": 50,
+              "maximum": 100
+            },
+            "DefringeGreenHueLo": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 50
+            },
+            "DefringePurpleAmount": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 20
+            },
+            "DefringePurpleHueHi": {
+              "type": "number",
+              "minimum": 40,
+              "maximum": 100
+            },
+            "DefringePurpleHueLo": {
+              "type": "number",
+              "minimum": 30,
+              "maximum": 60
+            },
             "Dehaze": {
               "type": "number",
               "minimum": -100,
@@ -2510,6 +2967,56 @@
             "GrainSize": {
               "type": "number",
               "minimum": 0,
+              "maximum": 100
+            },
+            "GrayMixerAqua": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "GrayMixerBlue": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "GrayMixerGreen": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "GrayMixerMagenta": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "GrayMixerOrange": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "GrayMixerPurple": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "GrayMixerRed": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "GrayMixerYellow": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "GreenHue": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "GreenSaturation": {
+              "type": "number",
+              "minimum": -100,
               "maximum": 100
             },
             "Highlights2012": {
@@ -2562,10 +3069,20 @@
               "minimum": -100,
               "maximum": 100
             },
+            "LensProfileDistortionScale": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 200
+            },
             "LensProfileEnable": {
               "type": "integer",
               "minimum": 0,
               "maximum": 1
+            },
+            "LensProfileVignettingScale": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 200
             },
             "LuminanceAdjustmentAqua": {
               "type": "number",
@@ -2687,12 +3204,27 @@
               "minimum": -100,
               "maximum": 100
             },
+            "PerspectiveX": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "PerspectiveY": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
             "PostCropVignetteAmount": {
               "type": "number",
               "minimum": -100,
               "maximum": 100
             },
             "PostCropVignetteFeather": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "PostCropVignetteHighlightContrast": {
               "type": "number",
               "minimum": 0,
               "maximum": 100
@@ -2711,6 +3243,16 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 3
+            },
+            "RedHue": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "RedSaturation": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
             },
             "Saturation": {
               "type": "number",
@@ -2757,6 +3299,11 @@
               "minimum": -100,
               "maximum": 100
             },
+            "ShadowTint": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
             "Shadows2012": {
               "type": "number",
               "minimum": -100,
@@ -2781,6 +3328,31 @@
               "type": "number",
               "minimum": 0,
               "maximum": 150
+            },
+            "SplitToningBalance": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "SplitToningHighlightHue": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 360
+            },
+            "SplitToningHighlightSaturation": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "SplitToningShadowHue": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 360
+            },
+            "SplitToningShadowSaturation": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
             },
             "Temperature": {
               "anyOf": [
@@ -2861,6 +3433,16 @@
               "minimum": -100,
               "maximum": 100
             },
+            "VignetteAmount": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "VignetteMidpoint": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
             "WhiteBalance": {
               "type": "string",
               "minLength": 1,
@@ -2885,17 +3467,77 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 4096,
-                "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+                "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
               },
               "settings": {
                 "type": "object",
                 "properties": {
+                  "AutoLateralCA": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
                   "Blacks2012": {
                     "type": "number",
                     "minimum": -100,
                     "maximum": 100
                   },
+                  "BlueHue": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "BlueSaturation": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
                   "Clarity2012": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "ColorGradeBlending": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "ColorGradeGlobalHue": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 360
+                  },
+                  "ColorGradeGlobalLum": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "ColorGradeGlobalSat": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "ColorGradeHighlightLum": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "ColorGradeMidtoneHue": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 360
+                  },
+                  "ColorGradeMidtoneLum": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "ColorGradeMidtoneSat": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "ColorGradeShadowLum": {
                     "type": "number",
                     "minimum": -100,
                     "maximum": 100
@@ -2948,6 +3590,36 @@
                     "minimum": 0,
                     "maximum": 1
                   },
+                  "DefringeGreenAmount": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 20
+                  },
+                  "DefringeGreenHueHi": {
+                    "type": "number",
+                    "minimum": 50,
+                    "maximum": 100
+                  },
+                  "DefringeGreenHueLo": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 50
+                  },
+                  "DefringePurpleAmount": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 20
+                  },
+                  "DefringePurpleHueHi": {
+                    "type": "number",
+                    "minimum": 40,
+                    "maximum": 100
+                  },
+                  "DefringePurpleHueLo": {
+                    "type": "number",
+                    "minimum": 30,
+                    "maximum": 60
+                  },
                   "Dehaze": {
                     "type": "number",
                     "minimum": -100,
@@ -2971,6 +3643,56 @@
                   "GrainSize": {
                     "type": "number",
                     "minimum": 0,
+                    "maximum": 100
+                  },
+                  "GrayMixerAqua": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "GrayMixerBlue": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "GrayMixerGreen": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "GrayMixerMagenta": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "GrayMixerOrange": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "GrayMixerPurple": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "GrayMixerRed": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "GrayMixerYellow": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "GreenHue": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "GreenSaturation": {
+                    "type": "number",
+                    "minimum": -100,
                     "maximum": 100
                   },
                   "Highlights2012": {
@@ -3023,10 +3745,20 @@
                     "minimum": -100,
                     "maximum": 100
                   },
+                  "LensProfileDistortionScale": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 200
+                  },
                   "LensProfileEnable": {
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 1
+                  },
+                  "LensProfileVignettingScale": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 200
                   },
                   "LuminanceAdjustmentAqua": {
                     "type": "number",
@@ -3148,12 +3880,27 @@
                     "minimum": -100,
                     "maximum": 100
                   },
+                  "PerspectiveX": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "PerspectiveY": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
                   "PostCropVignetteAmount": {
                     "type": "number",
                     "minimum": -100,
                     "maximum": 100
                   },
                   "PostCropVignetteFeather": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "PostCropVignetteHighlightContrast": {
                     "type": "number",
                     "minimum": 0,
                     "maximum": 100
@@ -3172,6 +3919,16 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 3
+                  },
+                  "RedHue": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "RedSaturation": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
                   },
                   "Saturation": {
                     "type": "number",
@@ -3218,6 +3975,11 @@
                     "minimum": -100,
                     "maximum": 100
                   },
+                  "ShadowTint": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
                   "Shadows2012": {
                     "type": "number",
                     "minimum": -100,
@@ -3242,6 +4004,31 @@
                     "type": "number",
                     "minimum": 0,
                     "maximum": 150
+                  },
+                  "SplitToningBalance": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "SplitToningHighlightHue": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 360
+                  },
+                  "SplitToningHighlightSaturation": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "SplitToningShadowHue": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 360
+                  },
+                  "SplitToningShadowSaturation": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
                   },
                   "Temperature": {
                     "anyOf": [
@@ -3322,6 +4109,16 @@
                     "minimum": -100,
                     "maximum": 100
                   },
+                  "VignetteAmount": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "VignetteMidpoint": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
                   "WhiteBalance": {
                     "type": "string",
                     "minLength": 1,
@@ -3369,6 +4166,10 @@
         },
         "allow_partial": {
           "type": "boolean"
+        },
+        "detail": {
+          "type": "boolean",
+          "description": "Also return diagnostics and per-input mapping."
         }
       },
       "required": [
@@ -3456,7 +4257,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
         },
         "limit": {
           "type": "integer",
@@ -3467,6 +4268,23 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 10000000
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "path",
+              "dimensions",
+              "format",
+              "title",
+              "copy_name"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 5,
+          "uniqueItems": true,
+          "description": "Extra row facts. A folder shared by every row is reported once."
         }
       },
       "required": [
@@ -3502,7 +4320,7 @@
   },
   {
     "name": "get_develop_settings",
-    "description": "Read current full Develop state for photo_id or up to 100 photo_ids (exclusive). Bulk returns per-photo outcomes within a 4 MiB settings budget; retry omitted rows in a smaller batch. Reuse settings already returned by capture_edit_baseline or a successful write; reread only when missing, uncertain or externally changed.",
+    "description": "Read Develop state for photo_id or up to 100 photo_ids (exclusive). Default: per photo a summary (edited, profile, look, mono, crop, curve, masks) and the typed keys that differ from Lightroom defaults. keys returns exactly those keys; detail=true returns complete state within a 4 MiB budget (retry omitted rows in a smaller batch). Reuse state already returned by capture_edit_baseline or a successful write; reread only when missing, uncertain or externally changed.",
     "backend": "lightroom",
     "write": false,
     "inputSchema": {
@@ -3518,7 +4336,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
         },
         "photo_ids": {
           "type": "array",
@@ -3526,14 +4344,29 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 4096,
-            "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+            "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
           },
           "minItems": 1,
           "maxItems": 100,
           "uniqueItems": true
         },
+        "keys": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "minItems": 1,
+          "maxItems": 200,
+          "uniqueItems": true
+        },
         "allow_partial": {
           "type": "boolean"
+        },
+        "detail": {
+          "type": "boolean",
+          "description": "Also return diagnostics and per-input mapping."
         }
       },
       "required": [
@@ -3590,7 +4423,7 @@
   },
   {
     "name": "create_snapshot",
-    "description": "Create a named Develop snapshot without replacing an existing snapshot.",
+    "description": "Create a named Develop snapshot without replacing an existing snapshot. Returns snapshot_id when Lightroom lists it.",
     "backend": "lightroom",
     "write": true,
     "inputSchema": {
@@ -3606,7 +4439,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
         },
         "name": {
           "type": "string",
@@ -3620,6 +4453,482 @@
         "name"
       ],
       "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "list_snapshots",
+    "description": "List the Develop snapshots of one photo with snapshot_id and name. Read-only; does not change selection.",
+    "backend": "lightroom",
+    "write": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "apply_snapshot",
+    "description": "Restore one photo to an existing Develop snapshot (replaces its current Develop settings, including masks and geometry stored in the snapshot), with optional pre-apply safety snapshot, expected_settings precondition and readback. Does not change selection. Inspect uncertain outcomes before retrying.",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+        },
+        "snapshot_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Exact snapshot_id returned by list_snapshots for this photo."
+        },
+        "snapshot": {
+          "type": "boolean",
+          "description": "Override the plugin snapshot preference (off by default). True creates a uniquely named pre-edit snapshot; false skips it."
+        },
+        "expected_settings": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Optional optimistic precondition. Values must match current Develop settings before a write."
+        },
+        "detail": {
+          "type": "boolean",
+          "description": "Also return diagnostics and per-input mapping."
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_id",
+        "snapshot_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "delete_snapshot",
+    "description": "Permanently delete one Develop snapshot from one photo; current Develop settings are unchanged. Requires confirm=true after the user asked for the deletion. Verifies removal.",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+        },
+        "snapshot_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Exact snapshot_id returned by list_snapshots for this photo."
+        },
+        "confirm": {
+          "type": "boolean",
+          "enum": [
+            true
+          ],
+          "description": "Must be true; the user explicitly asked to delete this snapshot."
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_id",
+        "snapshot_id",
+        "confirm"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "apply_auto_adjustments",
+    "description": "Apply Lightroom Auto white balance (WhiteBalance=Auto) and/or Auto tone (AutoTone) through photo:applyDevelopSettings with auto values flattened immediately, without changing selection or module. Use photo_id or photo_ids (exclusive); at least one of tone/white_balance must be true. Returns the changed keys per photo. If no key changed, Lightroom kept the current values or did not compute Auto for this file: inspect rather than retrying. Not the Develop-panel Auto button (that would require selecting the photo). Snapshots follow the plugin preference.",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+        },
+        "photo_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          },
+          "minItems": 1,
+          "maxItems": 100,
+          "uniqueItems": true
+        },
+        "tone": {
+          "type": "boolean"
+        },
+        "white_balance": {
+          "type": "boolean"
+        },
+        "snapshot": {
+          "type": "boolean",
+          "description": "Override the plugin snapshot preference (off by default). True creates a uniquely named pre-edit snapshot; false skips it."
+        },
+        "allow_partial": {
+          "type": "boolean"
+        },
+        "detail": {
+          "type": "boolean",
+          "description": "Also return diagnostics and per-input mapping."
+        }
+      },
+      "required": [
+        "catalog_id"
+      ],
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "photo_id"
+          ],
+          "not": {
+            "required": [
+              "photo_ids"
+            ]
+          },
+          "anyOf": [
+            {
+              "properties": {
+                "tone": {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ]
+                }
+              },
+              "required": [
+                "tone"
+              ]
+            },
+            {
+              "properties": {
+                "white_balance": {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ]
+                }
+              },
+              "required": [
+                "white_balance"
+              ]
+            }
+          ]
+        },
+        {
+          "required": [
+            "photo_ids"
+          ],
+          "not": {
+            "required": [
+              "photo_id"
+            ]
+          },
+          "anyOf": [
+            {
+              "properties": {
+                "tone": {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ]
+                }
+              },
+              "required": [
+                "tone"
+              ]
+            },
+            {
+              "properties": {
+                "white_balance": {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ]
+                }
+              },
+              "required": [
+                "white_balance"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "apply_look",
+    "description": "Apply a built-in look (curves, HSL, Color Grading, grain, vignette) in one guarded write; never changes exposure, white balance, basic tone, crop, detail or masks. amount scales from neutral: 0 removes, 100 default, 150 max. Refine afterwards with set_develop_settings. Looks: clean-soft (Clean colour, soft creamy highlights); film-muted (Muted film colour, cool shadows, grain); warm-bright (Warm glowing skin, bright golden light); cool-cinematic (Cool shadows, warm highlights, teal greens); soft-pastel (Airy, light, gentle pastel colour); flat-light-contrast (Depth and contrast for flat light); matte-fade (Lifted blacks, muted faded tones); moody-dark (Dark mids, cool shadows, muted greens); graphic-bw (Graphic monochrome, bright skin); grainy-bw (Gritty high-contrast monochrome, heavy grain).",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+        },
+        "photo_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "Same forms as photo_id."
+          },
+          "minItems": 1,
+          "maxItems": 1000,
+          "uniqueItems": true
+        },
+        "look": {
+          "type": "string",
+          "enum": [
+            "clean-soft",
+            "film-muted",
+            "warm-bright",
+            "cool-cinematic",
+            "soft-pastel",
+            "flat-light-contrast",
+            "matte-fade",
+            "moody-dark",
+            "graphic-bw",
+            "grainy-bw"
+          ]
+        },
+        "amount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 150
+        },
+        "snapshot": {
+          "type": "boolean",
+          "description": "Override the plugin snapshot preference (off by default). True creates a uniquely named pre-edit snapshot; false skips it."
+        },
+        "expected_settings": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Optional optimistic precondition. Values must match current Develop settings before a write."
+        },
+        "chunk_size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "allow_partial": {
+          "type": "boolean"
+        },
+        "detail": {
+          "type": "boolean",
+          "description": "Also return diagnostics and per-input mapping."
+        }
+      },
+      "required": [
+        "catalog_id",
+        "look"
+      ],
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "photo_id"
+          ],
+          "not": {
+            "required": [
+              "photo_ids"
+            ]
+          }
+        },
+        {
+          "required": [
+            "photo_ids"
+          ],
+          "not": {
+            "required": [
+              "photo_id"
+            ]
+          }
+        }
+      ]
     },
     "outputSchema": {
       "type": "object",
@@ -3778,7 +5087,7 @@
   },
   {
     "name": "list_masks",
-    "description": "List mask IDs and component tools on one photo. Selects only the requested photo and opens Develop; leaves it selected. UI-dependent operations serialize across clients. Do not interact with Lightroom during the call.",
+    "description": "List masks, their component tools and radial/linear geometry. Selects the photo and opens Develop.",
     "backend": "lightroom",
     "write": false,
     "inputSchema": {
@@ -3794,7 +5103,14 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+        },
+        "space": {
+          "type": "string",
+          "enum": [
+            "displayed",
+            "native"
+          ]
         }
       },
       "required": [
@@ -3830,7 +5146,7 @@
   },
   {
     "name": "get_mask_settings",
-    "description": "Read one mask's supported local values, SDK ranges and geometry for a single radial/linear component. Use these ranges before editing. Selects only the requested photo and opens Develop; leaves it selected. UI-dependent operations serialize across clients. Do not interact with Lightroom during the call.",
+    "description": "Read one mask's local values, SDK ranges and radial/linear geometry. Selects the photo and opens Develop.",
     "backend": "lightroom",
     "write": false,
     "inputSchema": {
@@ -3846,13 +5162,20 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
         },
         "mask_id": {
           "type": "string",
           "minLength": 1,
           "maxLength": 256,
           "description": "Exact mask ID returned by list_masks for this photo."
+        },
+        "space": {
+          "type": "string",
+          "enum": [
+            "displayed",
+            "native"
+          ]
         }
       },
       "required": [
@@ -3889,7 +5212,7 @@
   },
   {
     "name": "create_mask",
-    "description": "Create an AI subject/sky/background mask, or an automatically positioned radial/linear mask with required geometry. New geometric masks have neutral adjustments; use set_mask_settings to apply the effect. Preserves existing masks; snapshots follow the plugin preference. Inspect masks after uncertainty rather than repeating. For visual decisions use comparison tools or get_photo_preview(mode=auto); filesystem/SDK previews wait up to 10 seconds without export fallback and remain freshness-unverified. Do not move selection or repeat edits to repair a preview. Selects only the requested photo and opens Develop; leaves it selected. UI-dependent operations serialize across clients. Do not interact with Lightroom during the call.",
+    "description": "Create a subject/sky/background AI mask or a radial/linear mask (neutral until set_mask_settings); with mask_id and operation, add/subtract/intersect an AI component on that mask. Geometry is in displayed-photo coordinates (space=native for raw Lightroom values). Selects the photo and opens Develop.",
     "backend": "lightroom",
     "write": true,
     "inputSchema": {
@@ -3905,7 +5228,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
         },
         "mask_type": {
           "type": "string",
@@ -3960,7 +5283,6 @@
                 }
               },
               "required": [
-                "type",
                 "center_x",
                 "center_y",
                 "width",
@@ -4001,7 +5323,6 @@
                 }
               },
               "required": [
-                "type",
                 "center_x",
                 "center_y",
                 "angle",
@@ -4010,7 +5331,28 @@
               "additionalProperties": false
             }
           ],
-          "description": "Normalized uncropped native image coordinates, before orientation/crop/perspective. x right, y down. Angle is clockwise degrees. Radial width/height are fractions of image width/height; feather is 0..100 percent. Linear angle points from full strength toward zero; feather is transition length as a fraction of image height (its size/softness control)."
+          "description": "Fractions of the photo as displayed (after rotation and crop): x 0 left to 1 right, y 0 top to 1 bottom; radial width/height are fractions of photo width/height, feather 0..100. Linear: angle 0 is strongest at the top fading downward, positive angles turn clockwise (90 = strongest at the right); feather is fade length as a fraction of photo height."
+        },
+        "mask_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Exact mask ID returned by list_masks for this photo."
+        },
+        "operation": {
+          "type": "string",
+          "enum": [
+            "add",
+            "subtract",
+            "intersect"
+          ]
+        },
+        "space": {
+          "type": "string",
+          "enum": [
+            "displayed",
+            "native"
+          ]
         },
         "snapshot": {
           "type": "boolean",
@@ -4084,7 +5426,7 @@
   },
   {
     "name": "set_mask_geometry",
-    "description": "Reposition/resize/rotate/feather a single radial or linear mask component, preserving its adjustments and all other masks. Pass the complete geometry and expected_geometry from get_mask_settings. Composite and AI masks are rejected. Optional snapshot and verified readback. For visual decisions use comparison tools or get_photo_preview(mode=auto); filesystem/SDK previews wait up to 10 seconds without export fallback and remain freshness-unverified. Do not move selection or repeat edits to repair a preview. Selects only the requested photo and opens Develop; leaves it selected. UI-dependent operations serialize across clients. Do not interact with Lightroom during the call.",
+    "description": "Move, resize, rotate or feather one radial/linear mask, keeping its adjustments; pass expected_geometry as read. Same displayed coordinates as create_mask. Selects the photo and opens Develop.",
     "backend": "lightroom",
     "write": true,
     "inputSchema": {
@@ -4100,7 +5442,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
         },
         "mask_id": {
           "type": "string",
@@ -4151,7 +5493,6 @@
                 }
               },
               "required": [
-                "type",
                 "center_x",
                 "center_y",
                 "width",
@@ -4192,7 +5533,6 @@
                 }
               },
               "required": [
-                "type",
                 "center_x",
                 "center_y",
                 "angle",
@@ -4201,7 +5541,7 @@
               "additionalProperties": false
             }
           ],
-          "description": "Normalized uncropped native image coordinates, before orientation/crop/perspective. x right, y down. Angle is clockwise degrees. Radial width/height are fractions of image width/height; feather is 0..100 percent. Linear angle points from full strength toward zero; feather is transition length as a fraction of image height (its size/softness control)."
+          "description": "Fractions of the photo as displayed (after rotation and crop): x 0 left to 1 right, y 0 top to 1 bottom; radial width/height are fractions of photo width/height, feather 0..100. Linear: angle 0 is strongest at the top fading downward, positive angles turn clockwise (90 = strongest at the right); feather is fade length as a fraction of photo height."
         },
         "expected_geometry": {
           "anyOf": [
@@ -4246,7 +5586,6 @@
                 }
               },
               "required": [
-                "type",
                 "center_x",
                 "center_y",
                 "width",
@@ -4287,7 +5626,6 @@
                 }
               },
               "required": [
-                "type",
                 "center_x",
                 "center_y",
                 "angle",
@@ -4296,7 +5634,14 @@
               "additionalProperties": false
             }
           ],
-          "description": "Normalized uncropped native image coordinates, before orientation/crop/perspective. x right, y down. Angle is clockwise degrees. Radial width/height are fractions of image width/height; feather is 0..100 percent. Linear angle points from full strength toward zero; feather is transition length as a fraction of image height (its size/softness control)."
+          "description": "Fractions of the photo as displayed (after rotation and crop): x 0 left to 1 right, y 0 top to 1 bottom; radial width/height are fractions of photo width/height, feather 0..100. Linear: angle 0 is strongest at the top fading downward, positive angles turn clockwise (90 = strongest at the right); feather is fade length as a fraction of photo height."
+        },
+        "space": {
+          "type": "string",
+          "enum": [
+            "displayed",
+            "native"
+          ]
         },
         "snapshot": {
           "type": "boolean",
@@ -4339,7 +5684,7 @@
   },
   {
     "name": "set_mask_settings",
-    "description": "Edit only supplied local mask adjustments, validated against current SDK ranges, with snapshot and readback. Combine related slider changes in one settings object. expected_settings refers to local mask values. For visual decisions use comparison tools or get_photo_preview(mode=auto); filesystem/SDK previews wait up to 10 seconds without export fallback and remain freshness-unverified. Do not move selection or repeat edits to repair a preview. Selects only the requested photo and opens Develop; leaves it selected. UI-dependent operations serialize across clients. Do not interact with Lightroom during the call.",
+    "description": "Set only the supplied local adjustments of one mask, checked against get_mask_settings ranges, with readback. Selects the photo and opens Develop.",
     "backend": "lightroom",
     "write": true,
     "inputSchema": {
@@ -4355,7 +5700,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
         },
         "mask_id": {
           "type": "string",
@@ -4526,7 +5871,7 @@
   },
   {
     "name": "delete_mask",
-    "description": "Delete one exact mask, with optional pre-edit snapshots. For visual decisions use comparison tools or get_photo_preview(mode=auto); filesystem/SDK previews wait up to 10 seconds without export fallback and remain freshness-unverified. Do not move selection or repeat edits to repair a preview. Selects only the requested photo and opens Develop; leaves it selected. UI-dependent operations serialize across clients. Do not interact with Lightroom during the call.",
+    "description": "Delete one mask. Selects the photo and opens Develop.",
     "backend": "lightroom",
     "write": true,
     "inputSchema": {
@@ -4542,7 +5887,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
         },
         "mask_id": {
           "type": "string",
@@ -4589,7 +5934,7 @@
   },
   {
     "name": "invert_mask",
-    "description": "Invert one exact mask, with optional pre-edit snapshots. This toggles the mask: never retry blindly. For visual decisions use comparison tools or get_photo_preview(mode=auto); filesystem/SDK previews wait up to 10 seconds without export fallback and remain freshness-unverified. Do not move selection or repeat edits to repair a preview. Selects only the requested photo and opens Develop; leaves it selected. UI-dependent operations serialize across clients. Do not interact with Lightroom during the call.",
+    "description": "Toggle inversion of one mask; never retry blindly. Selects the photo and opens Develop.",
     "backend": "lightroom",
     "write": true,
     "inputSchema": {
@@ -4605,7 +5950,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
         },
         "mask_id": {
           "type": "string",
@@ -4668,7 +6013,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
         },
         "tool": {
           "type": "string",
@@ -4731,7 +6076,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
         }
       },
       "required": [
@@ -4783,7 +6128,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
         },
         "spot_index": {
           "type": "integer",
@@ -4841,7 +6186,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
         },
         "spot_index": {
           "type": "integer",
@@ -4946,7 +6291,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
         },
         "spot_index": {
           "type": "integer",
@@ -5016,7 +6361,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 4096,
-            "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+            "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
           },
           "minItems": 1,
           "maxItems": 1000,
@@ -5038,6 +6383,69 @@
         "catalog_id",
         "photo_ids",
         "color"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "create_virtual_copy",
+    "description": "Create one virtual copy of each photo, optionally named. Briefly selects the photos, then restores the selection and active photo.",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          },
+          "minItems": 1,
+          "maxItems": 100,
+          "uniqueItems": true
+        },
+        "copy_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_ids"
       ],
       "additionalProperties": false
     },
@@ -5089,7 +6497,7 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 4096,
-                "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+                "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
               },
               "rating": {
                 "type": "integer",
@@ -5175,7 +6583,7 @@
   },
   {
     "name": "capture_edit_baseline",
-    "description": "Before editing, save a Lightroom preview and observed Develop state as the fixed initial comparison baseline. Default mode=auto uses filesystem/SDK previews with up to 10 seconds waiting and no export fallback. Every frame is freshness-unverified; legacy fresh mode returns FRESH_PREVIEW_UNAVAILABLE. Returns image content, full observed settings, edit_preferences and comparison_id in one call; reuse these settings rather than fetching them separately. Keep this ID throughout the editing session; do not recapture after each pass. Initial includes existing edits, not a reset original. Private evidence expires after 24 hours; this is not an undo snapshot. No photo or selection changes.",
+    "description": "Before editing, save a Lightroom preview and observed Develop state as the fixed initial comparison baseline. Default mode=auto uses filesystem/SDK previews with up to 10 seconds waiting and no export fallback. Every frame is freshness-unverified; legacy fresh mode returns FRESH_PREVIEW_UNAVAILABLE. Returns image content, the observed Develop summary (non-default keys), edit_preferences and comparison_id in one call; reuse it rather than fetching settings separately. Keep this ID throughout the editing session; do not recapture after each pass. Initial includes existing edits, not a reset original. Private evidence expires after 24 hours; this is not an undo snapshot. No photo or selection changes.",
     "backend": "companion",
     "write": false,
     "inputSchema": {
@@ -5191,7 +6599,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
         },
         "size": {
           "type": "integer",
@@ -5366,7 +6774,7 @@
   },
   {
     "name": "create_contact_sheet",
-    "description": "Create one JPEG grid with exact cell-to-photo references. Default preview_mode=auto first reads mapped Lightroom preview files, then races pending SDK thumbnails against Rust filesystem reads. At most five SDK requests are outstanding across sheets and previews, including waiting requests. Each gets up to 10 seconds after admission; other cells progress as slots become free. Successful cells remain available and missing cells are explicit. No export rendering is used. Oversized valid SDK JPEGs are resized locally and cached for reuse. Cached pixels can be stale; modified-after-edit timestamps are only readiness hints. Use auto or fast for cache/SDK previews, always freshness-unverified. Legacy fresh mode returns FRESH_PREVIEW_UNAVAILABLE. Each cell reports source and freshness; matching ICC profiles are preserved without conversion. Pass already resolved photo_refs to keep task scope fixed. use_selection=true captures current selection only for a new task. Continue with returned sheet_id to preserve membership. Use for culling or an overview of edits; inspect larger previews for focus and critical detail. Never infer photo identity from position or filename.",
+    "description": "Create one JPEG grid with exact cell-to-photo references. Default preview_mode=auto first reads mapped Lightroom preview files, then races pending SDK thumbnails against Rust filesystem reads. At most five SDK requests are outstanding across sheets and previews, including waiting requests. Each gets up to 10 seconds after admission; other cells progress as slots become free. Successful cells remain available and missing cells are explicit. No export rendering is used. Oversized valid SDK JPEGs are resized locally and cached for reuse. Cached pixels can be stale; modified-after-edit timestamps are only readiness hints. Use auto or fast for cache/SDK previews, always freshness-unverified. Legacy fresh mode returns FRESH_PREVIEW_UNAVAILABLE. Each cell reports source and freshness; matching ICC profiles are preserved without conversion. Pass already resolved photo_refs to keep task scope fixed. use_selection=true captures current selection only for a new task. Continue with returned sheet_id (valid 60 minutes, same page size unless given) to preserve membership. Use for culling or an overview of edits; inspect larger previews for focus and critical detail. Never infer photo identity from position or filename.",
     "backend": "companion",
     "write": false,
     "inputSchema": {
@@ -5384,7 +6792,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 4096,
-            "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+            "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
           },
           "minItems": 1,
           "maxItems": 10000,
@@ -5429,10 +6837,90 @@
         },
         "show_flags": {
           "type": "boolean"
+        },
+        "detail": {
+          "type": "boolean",
+          "description": "Also return diagnostics and per-input mapping."
         }
       },
       "required": [
         "catalog_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "analyze_photos",
+    "description": "Measure exposure, focus, near-duplicates and scene/edit groups for up to 200 photos without returning images; inspect one representative per group. Pixels are 512-pixel Lightroom previews (freshness unverified), so focus ranks a series rather than proving critical sharpness. detail=true returns full numbers.",
+    "backend": "companion",
+    "write": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "photo_ref (numeric ID as text, also accepted as <catalog_id>:<ID>), absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          },
+          "minItems": 1,
+          "maxItems": 200,
+          "uniqueItems": true
+        },
+        "include": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "exposure",
+              "sharpness",
+              "duplicates",
+              "scenes"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true
+        },
+        "detail": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_ids"
       ],
       "additionalProperties": false
     },

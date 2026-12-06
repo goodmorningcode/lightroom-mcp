@@ -45,13 +45,6 @@ fn render_source() -> String {
 fn verified_freshness() -> String {
     "verified".into()
 }
-impl Frame {
-    fn public(&self) -> Value {
-        json!({"frame_id":self.id,"captured_at":self.captured_at,"width":self.width,"height":self.height,
-            "jpeg_sha256":self.jpeg_sha256,"settings_hash":crate::jobs::digest(&self.settings),
-            "source":self.source,"freshness":self.freshness})
-    }
-}
 #[derive(Serialize, Deserialize)]
 struct Session {
     version: u8,
@@ -68,18 +61,10 @@ impl Session {
     fn accepted(&self) -> &Frame {
         self.accepted.as_ref().unwrap_or(&self.initial)
     }
+    /// What the next call needs; frame hashes and sizes stay in session.json.
     fn public(&self) -> Value {
-        let initial = self.initial.public();
-        let accepted = self
-            .accepted
-            .as_ref()
-            .map(Frame::public)
-            .unwrap_or_else(|| initial.clone());
-        json!({"comparison_id":self.id,"catalog_id":self.catalog_id,"photo_ref":self.photo_ref,
-            "expires_at":self.expires_at,"size":self.size,"initial":initial,
-            "accepted_id":self.accepted().id,"accepted":accepted,
-            "candidate_id":self.candidate.as_ref().map(|f|&f.id),
-            "note":"Initial is fixed. Acceptance retains evidence only, not an undo or a photo edit. Expires 24 hours after capture."})
+        json!({"comparison_id":self.id,"photo_ref":self.photo_ref,"expires_at":self.expires_at,
+            "accepted_id":self.accepted().id,"candidate_id":self.candidate.as_ref().map(|f|&f.id)})
     }
 }
 fn uuid(s: &str) -> Result<&str> {
@@ -229,7 +214,7 @@ struct RenderedFrame {
     profile: Option<Vec<u8>>,
     timing: Value,
     edit_preferences: Value,
-    fallback_reason: Value,
+    develop: Value,
 }
 fn preview_mode(args: &Value) -> Result<&str> {
     let mode = args["mode"].as_str().unwrap_or("auto");
@@ -316,7 +301,7 @@ fn validate_render(mut v: Value, size: u32, fresh: bool) -> Result<RenderedFrame
         profile,
         timing: v["timings_ms"].take(),
         edit_preferences: v["edit_preferences"].take(),
-        fallback_reason: v["fallback_reason"].take(),
+        develop: v["develop"].take(),
     })
 }
 fn bytes(paths: &Paths, folder: &Path, f: &Frame) -> Result<Vec<u8>> {
@@ -362,9 +347,8 @@ pub async fn capture(jobs: &Jobs, args: Value) -> Result<Value> {
             photo_ref,
             frame: initial,
             bytes,
-            mut timing,
             edit_preferences,
-            fallback_reason,
+            develop,
             ..
         } = render(
             jobs,
@@ -388,14 +372,17 @@ pub async fn capture(jobs: &Jobs, args: Value) -> Result<Value> {
         atomic_write(&folder.join(format!("{}.jpg", s.initial.id)), &bytes)?;
         save(&folder, &s)?;
         let mut r = s.public();
-        // The adapter already read this state for evidence association. Return it
-        // with the image so an editor need not make a second settings request.
-        r["settings"] = s.initial.settings.clone();
+        // The adapter already read this state for evidence association. Return its
+        // compact form with the image so an editor need not request settings again;
+        // the complete state stays in the private session.
+        r["develop"] = develop;
         r["edit_preferences"] = edit_preferences;
-        r["fallback_reason"] = fallback_reason;
+        r["freshness"] = json!(s.initial.freshness);
         r["image"] = image_payload(&bytes, s.initial.width, s.initial.height)["image"].take();
-        timing["total"] = json!(started.elapsed().as_secs_f64() * 1000.0);
-        r["timings_ms"] = timing;
+        tracing::debug!(
+            ms = started.elapsed().as_secs_f64() * 1000.0,
+            "Comparison baseline captured"
+        );
         Ok::<_, anyhow::Error>(r)
     }
     .await;
@@ -512,7 +499,6 @@ pub async fn compare(jobs: &Jobs, args: Value) -> Result<Value> {
         pixels,
         profile,
         mut timing,
-        fallback_reason,
         ..
     } = render(
         jobs,
@@ -538,19 +524,12 @@ pub async fn compare(jobs: &Jobs, args: Value) -> Result<Value> {
         timing["compose"] = json!(compose_started.elapsed().as_secs_f64() * 1000.0);
         result["changed_keys_from_initial"] =
             json!(changed_keys(&s.initial.settings, &candidate.settings));
-        result["changed_keys_from_accepted"] = if s.accepted.is_some() {
-            json!(changed_keys(&s.accepted().settings, &candidate.settings))
-        } else {
-            result["changed_keys_from_initial"].clone()
-        };
-        result["panels"] = json!([
-            json!({"label":"Initial","frame":s.initial.public()}),
-            json!({"label":"Previous accepted","frame":s.accepted().public()}),
-            json!({"label":"Current","frame":candidate.public()})
-        ]);
-        if s.accepted.is_none() {
-            result["panels"].as_array_mut().unwrap().remove(1);
+        // Without an accepted frame the panels are Initial / Current only.
+        if s.accepted.is_some() {
+            result["changed_keys_from_accepted"] =
+                json!(changed_keys(&s.accepted().settings, &candidate.settings));
         }
+        result["freshness"] = json!(candidate.freshness);
         let save_started = Instant::now();
         s.candidate = Some(candidate);
         let candidate = s.candidate.as_ref().unwrap();
@@ -570,8 +549,10 @@ pub async fn compare(jobs: &Jobs, args: Value) -> Result<Value> {
         }
         timing["persist"] = json!(save_started.elapsed().as_secs_f64() * 1000.0);
         timing["total"] = json!(started.elapsed().as_secs_f64() * 1000.0);
-        result["timings_ms"] = timing;
-        result["fallback_reason"] = fallback_reason;
+        tracing::debug!(%timing, "Comparison composed");
+        if let Some(map) = result.as_object_mut() {
+            map.remove("bytes");
+        }
         Ok(result)
     })
     .await?
@@ -695,8 +676,8 @@ mod tests {
         });
         // SDK dimensions may exceed the requested edge; our global bound still applies.
         let thumb = validate_render(response.clone(), 128, false).unwrap().frame;
-        assert_eq!(thumb.public()["source"], "thumbnail");
-        assert_eq!(thumb.public()["freshness"], "unverified");
+        assert_eq!(thumb.source, "thumbnail");
+        assert_eq!(thumb.freshness, "unverified");
         assert!(validate_render(response.clone(), 1024, true).is_err());
         let mut mislabeled = response;
         mislabeled["freshness"] = json!("verified");
@@ -932,17 +913,17 @@ mod tests {
                         continue;
                     }
                     if v["action"] == "_preview_cache_info" {
-                        atomic_json(&p.spool("responses").join(format!("{id}.json")),&json!({"id":id,"version":1,"ok":true,"result":{"catalog_id":"catalog","catalog_path":"/missing/Catalog.lrcat","cells":[{"photo_ref":"catalog:1","last_edit_time":0}]}})).unwrap();
+                        atomic_json(&p.spool("responses").join(format!("{id}.json")),&json!({"id":id,"version":1,"ok":true,"result":{"catalog_id":"catalog","catalog_path":"/missing/Catalog.lrcat","cells":[{"photo_ref":"1","last_edit_time":0}]}})).unwrap();
                         continue;
                     }
                     rendered += 1;
                     assert_eq!(v["action"], "_comparison_preview");
                     assert_eq!(v["params"]["size"], 1024);
                     if rendered > 1 {
-                        assert_eq!(v["params"]["photo_id"], "catalog:1");
+                        assert_eq!(v["params"]["photo_id"], "1");
                     }
                     let b = jpeg([150, 80, 30]);
-                    atomic_json(&p.spool("responses").join(format!("{id}.json")),&json!({"id":id,"version":1,"ok":true,"result":{"photo_ref":"catalog:1","settings":{"Exposure2012":rendered},"edit_preferences":{"automatic_snapshots":false,"automatic_conflict_checks":false,"final_visual_review":false},"source":"thumbnail","freshness":"unverified","width":200,"height":100,"image":{"mime_type":"image/jpeg","data":STANDARD.encode(b)}}})).unwrap();
+                    atomic_json(&p.spool("responses").join(format!("{id}.json")),&json!({"id":id,"version":1,"ok":true,"result":{"photo_ref":"1","settings":{"Exposure2012":rendered},"develop":{"settings":{"Exposure2012":rendered}},"edit_preferences":{"automatic_snapshots":false,"automatic_conflict_checks":false,"final_visual_review":false},"source":"thumbnail","freshness":"unverified","width":200,"height":100,"image":{"mime_type":"image/jpeg","data":STANDARD.encode(b)}}})).unwrap();
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(5)).await;
             }
@@ -951,16 +932,20 @@ mod tests {
         let baseline = capture(&jobs, json!({"catalog_id":"catalog","photo_id":"1"}))
             .await
             .unwrap();
-        assert_eq!(baseline["settings"], json!({"Exposure2012":1}));
+        assert_eq!(baseline["develop"], json!({"settings":{"Exposure2012":1}}));
+        assert!(baseline.get("settings").is_none() && baseline.get("timings_ms").is_none());
         assert_eq!(baseline["edit_preferences"]["final_visual_review"], false);
-        assert!(baseline["timings_ms"]["bridge"].is_number());
+        assert_eq!(baseline["freshness"], "unverified");
         let args = json!({"catalog_id":"catalog","comparison_id":baseline["comparison_id"]});
         let first = compare(&jobs, args.clone()).await.unwrap();
-        assert_eq!(first["panels"].as_array().unwrap().len(), 2);
+        assert_eq!(first["changed_keys_from_initial"], json!(["Exposure2012"]));
+        assert!(first.get("changed_keys_from_accepted").is_none());
         accept(&paths,json!({"catalog_id":"catalog","comparison_id":baseline["comparison_id"],"candidate_id":first["candidate_id"],"expected_accepted_id":first["accepted_id"]})).unwrap();
         let second = compare(&jobs, args).await.unwrap();
-        assert_eq!(second["panels"].as_array().unwrap().len(), 3);
-        assert_eq!(second["initial"], baseline["initial"]);
+        assert_eq!(
+            second["changed_keys_from_accepted"],
+            json!(["Exposure2012"])
+        );
         assert_eq!(second["accepted_id"], first["candidate_id"]);
         assert_eq!(responder.await.unwrap(), 3);
     }

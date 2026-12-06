@@ -184,7 +184,7 @@ end
 function IO.preview(a,ctx)
     local c=C.active(a);local p=C.resolve(c,a.photo_id);local edited=editTime(p)
     local jpeg,width,height,source,fallback,timing,attempts,cache=previewBytes(c,p,a,ctx)
-    local result={photo_ref=C.ref(c,p),last_edit_time=edited==editTime(p) and edited or nil,width=width,height=height,bytes=#jpeg,source=source,
+    local result={photo_ref=C.ref(c,p),filename=p:getFormattedMetadata('fileName'),last_edit_time=edited==editTime(p) and edited or nil,width=width,height=height,bytes=#jpeg,source=source,
         freshness='unverified',cache=cache,fallback_reason=fallback,timings_ms=timing,thumbnail_attempts=attempts,
         }
     return attachPreview(result,jpeg,width,height)
@@ -198,7 +198,7 @@ function IO.comparisonPreview(a,ctx)
     local jpeg,width,height,source,fallback,timing,attempts,cache=previewBytes(c,p,a,ctx,settings)
     -- Cache and SDK pixels are never certified fresh; still protect the paired settings.
     unchanged(settings,p:getDevelopSettings(),'Photo changed during preview; request a new comparison')
-    local result={photo_ref=C.ref(c,p),last_edit_time=edited==editTime(p) and edited or nil,settings=settings,edit_preferences=require('EditPreferences').status(),width=width,height=height,bytes=#jpeg,
+    local result={photo_ref=C.ref(c,p),last_edit_time=edited==editTime(p) and edited or nil,settings=settings,develop=require('Develop').compact(settings),edit_preferences=require('EditPreferences').status(),width=width,height=height,bytes=#jpeg,
         source=source,freshness='unverified',cache=cache,fallback_reason=fallback,timings_ms=timing,thumbnail_attempts=attempts,
         }
     return attachPreview(result,jpeg,width,height)
@@ -233,11 +233,19 @@ function IO.sheetThumbnails(a,ctx)
     U.check(uuid(a.sheet_id) and uuid(a.request_id),'INVALID_ARTIFACT','Invalid sheet identity')
     local folder=Path.child(Path.child(Path.child(Path.child(require('Bridge').root,'artifacts'),'contact-sheets'),a.sheet_id),a.request_id)
     U.check(File.exists(folder)=='directory','INVALID_ARTIFACT','Companion must create the artifact directory')
-    local resolved=C.resolveMany(c,a.photo_refs,{allow_partial=true});local summaries=C.summaries(c,resolved.photos)
+    local resolved=C.resolveMany(c,a.photo_refs,{allow_partial=true});local summaries=C.rows(c,resolved.photos)
     local cells=J.array()
     for i,item in ipairs(resolved.items) do
         local summary=item.photo_index and summaries[item.photo_index] or {}
-        cells[i]={number=i,photo_ref=a.photo_refs[i],filename=summary.filename or '',copy_name=summary.copy_name or '',rating=summary.rating or 0,flag=summary.flag or 0,status='failed',error=item.message,last_edit_time=item.photo_index and editTime(resolved.photos[item.photo_index]) or nil}
+        cells[i]={number=i,photo_ref=item.photo_ref or a.photo_refs[i],filename=summary.filename or '',copy_name=summary.copy_name or '',rating=summary.rating or 0,flag=summary.flag or 0,status='failed',error=item.message,last_edit_time=item.photo_index and editTime(resolved.photos[item.photo_index]) or nil}
+    end
+    -- Scene facts for analyze_photos only: one bounded batch read per chunk, no extra round trip.
+    if a.facts then
+        local raw=require('BulkMetadata').read(c,resolved.photos,{'dateTimeOriginal','isoSpeedRating','shutterSpeed','aperture','cameraModel','editCount'})
+        for i,item in ipairs(resolved.items) do
+            local r=item.photo_index and raw[resolved.photos[item.photo_index]]
+            if r then cells[i].facts={t=tonumber(r.dateTimeOriginal),iso=tonumber(r.isoSpeedRating),ss=tonumber(r.shutterSpeed),f=tonumber(r.aperture),cam=type(r.cameraModel)=='string' and r.cameraModel or nil,ed=(tonumber(r.editCount) or 0)>0} end
+        end
     end
     local mode=a.preview_mode or 'auto'
     U.check(mode~='fresh','FRESH_PREVIEW_UNAVAILABLE','Previews do not export/render. Use auto; cache/SDK freshness is unverified.')
@@ -336,13 +344,14 @@ function IO.metadata(a,ctx)
     File.createAllDirectories(Path.parent(a.destination))
     local target=a.destination
     if a.overwrite and File.exists(target) then target=target..'.'..(import 'LrUUID').generateUUID()..'.staged' end
+    local options=U.clone(a);options.full_develop=true
     local bytes=U.atomicStream(target,function(write)
         write('{"version":1,"catalog_id":'..J.encode(a.catalog_id)..',"photos":[')
         for first=1,#photos,100 do
             if ctx then ctx.check_cancel() end
             C.active(a)
             local chunk={};for i=first,math.min(#photos,first+99) do chunk[#chunk+1]=photos[i] end
-            local records=M.readMany(c,chunk,a)
+            local records=M.readMany(c,chunk,options)
             for i,record in ipairs(records) do if first+i>2 then write(',') end;write(J.encode(record)) end
         end
         write(']}')

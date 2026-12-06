@@ -325,6 +325,10 @@ pub fn private_dir(path: &Path) -> Result<()> {
     check_private(path, true)
 }
 pub fn atomic_replace(from: &Path, to: &Path) -> Result<()> {
+    replace(from, to, true)
+}
+/// `durable` adds MOVEFILE_WRITE_THROUGH; the rename is atomic either way.
+pub fn replace(from: &Path, to: &Path, durable: bool) -> Result<()> {
     if let Ok(m) = fs::symlink_metadata(to) {
         ensure!(
             !crate::config::is_link(&m),
@@ -338,7 +342,11 @@ pub fn atomic_replace(from: &Path, to: &Path) -> Result<()> {
             MoveFileExW(
                 from.as_ptr(),
                 to.as_ptr(),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+                if durable {
+                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH
+                } else {
+                    MOVEFILE_REPLACE_EXISTING
+                },
             )
         } != 0
         {

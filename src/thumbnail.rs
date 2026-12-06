@@ -1,5 +1,5 @@
 //! Reuse valid SDK pixels, even when Lightroom ignores requested dimensions.
-use crate::config::{Paths, atomic_json, private_dir};
+use crate::config::{Paths, ephemeral_json, private_dir};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use image::{ImageDecoder, ImageEncoder, codecs::jpeg::JpegEncoder};
@@ -70,11 +70,14 @@ pub fn encode(pixels: &image::RgbImage, profile: Option<Vec<u8>>, size: u32) -> 
     );
     Ok(bytes)
 }
-fn key(photo: &Value, edited: &Value, size: u32) -> Option<String> {
+/// A photo reference is a local ID, so the catalog is part of the identity.
+fn key(catalog: &Value, photo: &Value, edited: &Value, size: u32) -> Option<String> {
+    catalog.as_str()?;
     photo.as_str()?;
     edited.as_f64()?;
     Some(crate::jobs::digest(&json!([
-        "thumbnail-v1",
+        "thumbnail-v2",
+        catalog,
         photo,
         edited,
         size
@@ -85,11 +88,12 @@ fn folder(root: &Path) -> PathBuf {
 }
 pub fn load(
     root: &Path,
+    catalog: &Value,
     photo: &Value,
     edited: &Value,
     size: u32,
 ) -> Option<crate::preview_cache::CachedPreview> {
-    let key = key(photo, edited, size)?;
+    let key = key(catalog, photo, edited, size)?;
     let file = folder(root).join(format!("{key}.json"));
     let read = || -> Result<_> {
         crate::contact_sheet::checked_file(&file, root)?;
@@ -180,11 +184,17 @@ fn persist(root: &Path, key: &str, mut result: Value, mut jpeg: Vec<u8>, size: u
         serde_json::to_vec(&data)?.len() as u64 <= MAX_CACHE,
         "Cached thumbnail exceeds limit"
     );
-    atomic_json(&directory.join(format!("{key}.json")), &data)
+    // Cache only: a lost or torn entry fails to parse and is re-rendered.
+    ephemeral_json(&directory.join(format!("{key}.json")), &data)
 }
 /// Best-effort persistence never delays a response or queues unbounded work.
-pub fn save_async(root: &Path, result: &Value, size: u32, jpeg: Vec<u8>) {
-    let Some(key) = key(&result["photo_ref"], &result["last_edit_time"], size) else {
+pub fn save_async(root: &Path, catalog: &Value, result: &Value, size: u32, jpeg: Vec<u8>) {
+    let Some(key) = key(
+        catalog,
+        &result["photo_ref"],
+        &result["last_edit_time"],
+        size,
+    ) else {
         return;
     };
     // One writer avoids cleanup/write races; busy requests simply skip persistence.
@@ -214,12 +224,12 @@ pub fn save_async(root: &Path, result: &Value, size: u32, jpeg: Vec<u8>) {
     });
 }
 /// Large JPEGs cross the Lua/Rust boundary as private files, not oversized JSON.
-pub async fn response(paths: Paths, mut value: Value, size: u32) -> Result<Value> {
+pub async fn response(paths: Paths, catalog: Value, mut value: Value, size: u32) -> Result<Value> {
     let Some(file) = value["image_file"].as_str().map(PathBuf::from) else {
         if let Some(data) = value["image"]["data"].as_str()
             && let Ok(bytes) = STANDARD.decode(data)
         {
-            save_async(&paths.root, &value, size, bytes);
+            save_async(&paths.root, &catalog, &value, size, bytes);
         }
         return Ok(value);
     };
@@ -250,7 +260,7 @@ pub async fn response(paths: Paths, mut value: Value, size: u32) -> Result<Value
             value["bytes"] = json!(jpeg.len());
             value["image"] = json!({"mime_type":"image/jpeg","data":STANDARD.encode(&jpeg)});
             value.as_object_mut().unwrap().remove("image_file");
-            save_async(&paths.root, &value, size, jpeg);
+            save_async(&paths.root, &catalog, &value, size, jpeg);
             Ok(value)
         })();
         if result.is_err() {
@@ -276,11 +286,16 @@ mod tests {
                 width,
             )
             .unwrap();
-            let result =
-                json!({"photo_ref":"catalog:1","last_edit_time":width,"source":"thumbnail"});
-            let k = key(&result["photo_ref"], &result["last_edit_time"], 512).unwrap();
+            let result = json!({"photo_ref":"1","last_edit_time":width,"source":"thumbnail"});
+            let k = key(
+                &json!("cat"),
+                &result["photo_ref"],
+                &result["last_edit_time"],
+                512,
+            )
+            .unwrap();
             persist(t.path(), &k, result, input.clone(), 512).unwrap();
-            let cached = load(t.path(), &json!("catalog:1"), &json!(width), 512).unwrap();
+            let cached = load(t.path(), &json!("cat"), &json!("1"), &json!(width), 512).unwrap();
             let (pixels, icc) = crate::contact_sheet::decode_profiled(&cached.jpeg).unwrap();
             assert_eq!(pixels.dimensions(), (width.min(512), width.min(512) / 2));
             assert_eq!(icc, Some(profile));
@@ -294,19 +309,21 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         private_dir(t.path()).unwrap();
         private_dir(&t.path().join("artifacts")).unwrap();
-        let r = json!({"photo_ref":"catalog:1","last_edit_time":12.0,"source":"thumbnail","width":8,"height":8});
+        let r = json!({"photo_ref":"1","last_edit_time":12.0,"source":"thumbnail","width":8,"height":8});
         let bytes = encode(&image::RgbImage::new(8, 8), None, 512).unwrap();
-        let k = key(&r["photo_ref"], &r["last_edit_time"], 512).unwrap();
+        let k = key(&json!("cat"), &r["photo_ref"], &r["last_edit_time"], 512).unwrap();
         persist(t.path(), &k, r, bytes, 512).unwrap();
-        assert!(load(t.path(), &json!("catalog:1"), &json!(12.0), 512).is_some());
-        for (p, e, s) in [
-            ("catalog:2", 12.0, 512),
-            ("catalog:1", 13.0, 512),
-            ("catalog:1", 12.0, 256),
+        assert!(load(t.path(), &json!("cat"), &json!("1"), &json!(12.0), 512).is_some());
+        // The same local ID in another catalog is another photo.
+        for (c, p, e, s) in [
+            ("other", "1", 12.0, 512),
+            ("cat", "2", 12.0, 512),
+            ("cat", "1", 13.0, 512),
+            ("cat", "1", 12.0, 256),
         ] {
-            assert!(load(t.path(), &json!(p), &json!(e), s).is_none());
+            assert!(load(t.path(), &json!(c), &json!(p), &json!(e), s).is_none());
         }
-        assert!(key(&json!("catalog:1"), &Value::Null, 512).is_none());
+        assert!(key(&json!("cat"), &json!("1"), &Value::Null, 512).is_none());
         let file = std::fs::File::options()
             .write(true)
             .open(folder(t.path()).join(format!("{k}.json")))
@@ -316,7 +333,7 @@ mod tests {
                 .set_modified(std::time::SystemTime::now() - Duration::from_secs(TTL + 1)),
         )
         .unwrap();
-        assert!(load(t.path(), &json!("catalog:1"), &json!(12.0), 512).is_none());
+        assert!(load(t.path(), &json!("cat"), &json!("1"), &json!(12.0), 512).is_none());
     }
     #[tokio::test]
     async fn large_sdk_file_is_normalized_without_another_lightroom_call() {
@@ -335,7 +352,7 @@ mod tests {
             .encode_image(&image::RgbImage::new(4096, 2048))
             .unwrap();
         crate::config::atomic_write(&file, &bytes).unwrap();
-        let result=response(paths.clone(),json!({"photo_ref":"cat:1","width":4096,"height":2048,"source":"thumbnail","freshness":"unverified","image_file":file}),512).await.unwrap();
+        let result=response(paths.clone(),json!("cat"),json!({"photo_ref":"1","width":4096,"height":2048,"source":"thumbnail","freshness":"unverified","image_file":file}),512).await.unwrap();
         assert_eq!(result["width"], 512);
         assert_eq!(result["height"], 256);
         assert!(result.get("image_file").is_none());
@@ -345,7 +362,7 @@ mod tests {
         let outside = t.path().join("outside.jpg");
         std::fs::write(&outside, &bytes).unwrap();
         assert!(
-            response(paths, json!({"image_file":outside}), 512)
+            response(paths, json!("cat"), json!({"image_file":outside}), 512)
                 .await
                 .is_err()
         );

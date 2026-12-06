@@ -96,14 +96,14 @@ impl Jobs {
         let catalog = plan["catalog_id"].as_str().context("Missing catalog_id")?;
         let mut items = Vec::new();
         let mut seen = std::collections::HashSet::new();
-        // Resolve aliases and freeze full Develop state in bounded reads. The
+        // Resolve aliases and freeze complete Develop state (detail=true) in bounded reads. The
         // renderer still checks these exact settings before and after export.
         for chunk in refs.chunks(100) {
             let batch = self
                 .bridge
                 .call(
                     "get_develop_settings",
-                    json!({"catalog_id":catalog,"photo_ids":chunk}),
+                    json!({"catalog_id":catalog,"photo_ids":chunk,"detail":true}),
                 )
                 .await?;
             for (photo_ref, row) in export_states(catalog, chunk, &batch)? {
@@ -119,7 +119,7 @@ impl Jobs {
                         .bridge
                         .call(
                             "get_develop_settings",
-                            json!({"catalog_id":catalog,"photo_id":photo_ref}),
+                            json!({"catalog_id":catalog,"photo_id":photo_ref,"detail":true}),
                         )
                         .await?;
                     ensure!(
@@ -333,28 +333,22 @@ fn export_states<'a>(
             .as_str()
             .context("EXPORT_PLAN_FAILED: missing canonical photo reference")?;
         ensure!(
-            reference
-                .strip_prefix(&prefix)
-                .is_some_and(|id| !id.is_empty()
-                    && !id.starts_with('0')
-                    && id.len() <= 15
-                    && id.bytes().all(|b| b.is_ascii_digit())),
-            "EXPORT_PLAN_FAILED: photo belongs to another catalog or has an invalid reference"
+            !reference.contains(':') && crate::preview_cache::local_id(&row["photo_ref"]).is_some(),
+            "EXPORT_PLAN_FAILED: invalid photo reference"
         );
         let raw = selector
             .as_str()
             .context("EXPORT_PLAN_FAILED: invalid photo selector")?;
         ensure!(
-            (!raw.starts_with(&prefix) || raw == reference)
-                && (!raw.bytes().all(|b| b.is_ascii_digit())
-                    || reference == format!("{prefix}{raw}")),
+            raw.strip_prefix(&prefix).is_none_or(|id| id == reference)
+                && (!raw.bytes().all(|b| b.is_ascii_digit()) || raw == reference),
             "EXPORT_PLAN_FAILED: Develop read returned a different explicit photo for {selector}"
         );
         let duplicate = !seen.insert(reference);
         ensure!(
             input["input"] == *selector
                 && input["photo_ref"] == reference
-                && input["duplicate"] == duplicate
+                && input["duplicate"].as_bool().unwrap_or(false) == duplicate
                 && input["outcome"] == row["status"]
                 && input["status"]
                     == if duplicate {
@@ -445,19 +439,23 @@ mod tests {
         let mut inputs = Vec::new();
         for selector in args["photo_ids"].as_array().unwrap() {
             let raw = selector.as_str().unwrap();
+            // Canonical references are bare local IDs; "catalog:N" is accepted input.
             let reference = if raw == "alias.jpg" {
-                "catalog:2".to_owned()
-            } else if raw.contains(':') {
-                raw.to_owned()
+                "2".to_owned()
             } else {
-                format!("catalog:{raw}")
+                raw.trim_start_matches("catalog:").to_owned()
             };
             let index = photos.iter().position(|p| p["photo_ref"] == reference);
             let duplicate = index.is_some();
             let index=index.unwrap_or_else(||{
                 photos.push(json!({"photo_ref":reference,"status":"read","settings":{"Exposure2012":0,"MaskGroupBasedCorrections":[{"CorrectionID":reference,"LocalExposure2012":0.5}]}}));photos.len()-1
             });
-            inputs.push(json!({"input":selector,"photo_ref":reference,"photo_index":index+1,"duplicate":duplicate,"status":if duplicate{"skipped"}else{"read"},"outcome":"read"}));
+            let mut input = json!({"input":selector,"photo_ref":reference,"photo_index":index+1,"status":if duplicate{"skipped"}else{"read"},"outcome":"read"});
+            // Lua omits false values.
+            if duplicate {
+                input["duplicate"] = json!(true);
+            }
+            inputs.push(input);
         }
         json!({"state":"completed","photos":photos,"input_results":inputs})
     }
@@ -552,7 +550,7 @@ mod tests {
                 .unwrap();
             assert_eq!(job.items.len(), count);
             for (index, item) in job.items.iter().enumerate() {
-                assert_eq!(item.photo_ref, format!("catalog:{}", index + 1));
+                assert_eq!(item.photo_ref, format!("{}", index + 1));
                 assert_eq!(
                     item.expected_settings.as_ref().unwrap()["MaskGroupBasedCorrections"][0]["CorrectionID"],
                     item.photo_ref
@@ -569,8 +567,9 @@ mod tests {
                 outcome(&mut result, 1, "omitted");
                 result
             } else {
-                assert_eq!(args["photo_id"], "catalog:1");
-                json!({"photo_ref":"catalog:1","settings":{"Exposure2012":0.3,"Nested":{"Mask":[1,2,3]}}})
+                assert_eq!(args["photo_id"], "1");
+                assert_eq!(args["detail"], true);
+                json!({"photo_ref":"1","settings":{"Exposure2012":0.3,"Nested":{"Mask":[1,2,3]}}})
             }
         });
         let result = create(
@@ -595,14 +594,15 @@ mod tests {
                 .iter()
                 .map(|i| i.photo_ref.as_str())
                 .collect::<Vec<_>>(),
-            ["catalog:2", "catalog:1", "catalog:3"]
+            ["2", "1", "3"]
         );
         assert_eq!(
             job.items[1].expected_settings,
             Some(json!({"Exposure2012":0.3,"Nested":{"Mask":[1,2,3]}}))
         );
         let calls = task.await.unwrap();
-        assert_eq!(calls[1]["photo_id"], "catalog:1");
+        assert_eq!(calls[1]["photo_id"], "1");
+        assert_eq!(calls[0]["detail"], true);
     }
     #[tokio::test]
     async fn incomplete_or_invalid_develop_outcomes_never_enqueue_a_partial_export() {
@@ -621,7 +621,7 @@ mod tests {
                 if case == "fallback" { 2 } else { 1 },
                 move |args| {
                     if args.get("photo_id").is_some() {
-                        return json!({"photo_ref":"catalog:999","settings":{"Exposure2012":0}});
+                        return json!({"photo_ref":"999","settings":{"Exposure2012":0}});
                     }
                     let mut result = read_batch(args);
                     match case {
@@ -632,8 +632,8 @@ mod tests {
                         "settings" => result["photos"][0]["settings"] = Value::Null,
                         "foreign" => result["photos"][0]["photo_ref"] = json!("other:1"),
                         "wrong_exact" | "wrong_numeric" => {
-                            result["photos"][0]["photo_ref"] = json!("catalog:2");
-                            result["input_results"][0]["photo_ref"] = json!("catalog:2");
+                            result["photos"][0]["photo_ref"] = json!("2");
+                            result["input_results"][0]["photo_ref"] = json!("2");
                         }
                         "fallback" => outcome(&mut result, 0, "omitted"),
                         _ => unreachable!(),

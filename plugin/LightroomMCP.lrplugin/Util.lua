@@ -38,6 +38,70 @@ function U.expect(current,expected)
     if not expected then return end
     for k,v in pairs(expected) do U.check(volatile[k] or U.equal(current[k],v),'STALE_EDIT','Develop setting changed: '..tostring(k)) end
 end
+-- Keys whose value differs, with the new value. Nested values other than flat
+-- number lists (look tables, mask lists) are reported by name only.
+function U.changed(before,after)
+    local out={}
+    local function bulky(v)
+        if type(v)~='table' or v==J.null then return false end
+        for _,x in pairs(v) do if type(x)~='number' then return true end end
+        return false
+    end
+    for k,v in pairs(after) do if not U.equal(before[k],v) then out[k]=bulky(v) and '(nested)' or U.clone(v) end end
+    for k in pairs(before) do if after[k]==nil then out[k]=J.null end end
+    return out
+end
+-- Rows that differ only by photo_ref become one entry listing every photo.
+function U.group(rows)
+    local out,index=J.array(),{}
+    for _,row in ipairs(rows) do
+        local rest={};for k,v in pairs(row) do if k~='photo_ref' then rest[k]=v end end
+        local key=J.encode(rest);local entry=index[key]
+        if not entry then entry=rest;entry.photos=J.array();index[key]=entry;out[#out+1]=entry end
+        entry.photos[#entry.photos+1]=row.photo_ref
+    end
+    return out
+end
+-- Values every row shares (top-level and inside nested) move to one common
+-- table, so a batch never repeats, say, the same profile or curves per photo.
+function U.hoist(rows,nested)
+    if #rows<2 then return nil end
+    local common={}
+    local function shared(get)
+        local first=get(rows[1]);if first==nil then return nil end
+        for i=2,#rows do if not U.equal(get(rows[i]),first) then return nil end end
+        return first
+    end
+    for k in pairs(rows[1]) do
+        if k~=nested and k~='photo_ref' and k~='photos' and k~='status' and k~='message' then
+            local v=shared(function(r)return r[k]end)
+            if v~=nil then common[k]=v;for _,r in ipairs(rows) do r[k]=nil end end
+        end
+    end
+    if type(rows[1][nested])=='table' then
+        local inner={}
+        for k in pairs(rows[1][nested]) do
+            local v=shared(function(r)return type(r[nested])=='table' and r[nested][k] or nil end)
+            if v~=nil then inner[k]=v end
+        end
+        for k in pairs(inner) do for _,r in ipairs(rows) do r[nested][k]=nil end end
+        if next(inner) then common[nested]=inner end
+    end
+    return next(common) and common or nil
+end
+-- Results omit nulls, empty lists and false defaults. Values inside these keys
+-- are data (Develop values, exact spot/geometry preconditions) and stay intact.
+U.OPAQUE={settings=true,changed=true,expected_settings=true,develop=true,develop_settings=true,edit_preferences=true,values=true,spot=true,expected_spot=true,
+    geometry=true,expected_geometry=true,mask=true,ranges=true,differences=true,effects=true,lightroom_version=true,exif_raw=true}
+function U.prune(v)
+    if type(v)~='table' or v==J.null then return v end
+    if J.isArray(v) or v[1]~=nil then for _,x in ipairs(v) do U.prune(x) end;return v end
+    for k,x in pairs(v) do
+        if x==J.null or x==false or (J.isArray(x) and #x==0) then v[k]=nil
+        elseif not U.OPAQUE[k] then U.prune(x) end
+    end
+    return v
+end
 function U.page(items,args)
     local offset,limit=args.offset or 0,args.limit or 100
     local out=J.array();for i=offset+1,math.min(#items,offset+limit) do out[#out+1]=items[i] end

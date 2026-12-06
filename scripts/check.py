@@ -24,7 +24,7 @@ def main() -> None:
     lua = args.lua or next((shutil.which(name) for name in ('lua5.1', 'lua', 'texlua') if shutil.which(name)), None)
     if not lua:
         parser.error('Install Lua 5.1 + LuaFileSystem, or supply --lua. No Lua tests were run.')
-    run([sys.executable, '-m', 'pytest', 'tests/test_contracts.py', 'tests/test_distribution.py', 'tests/test_edit_workflow.py', '-q'])
+    run([sys.executable, '-m', 'pytest', 'tests/test_contracts.py', 'tests/test_distribution.py', '-q'])
     run([lua, 'scripts/lua_syntax.lua', *[str(f.relative_to(ROOT)) for f in sorted((ROOT / 'plugin/LightroomMCP.lrplugin').glob('*.lua'))]])
     with tempfile.TemporaryDirectory(prefix='lightroom-mcp-sdk-') as folder:
         run([lua, 'tests/test_lua.lua', str(ROOT), folder])

@@ -29,6 +29,7 @@ jobs:
         shell: bash
     env:
       BINARY: target/release/lightroom-mcp${{ matrix.os == 'windows-latest' && '.exe' || '' }}
+      PYTHONUTF8: '1' # The scripts read UTF-8 files; Windows would default to cp1252.
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

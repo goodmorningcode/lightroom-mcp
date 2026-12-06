@@ -38,7 +38,7 @@ If you installed from the ZIP, use the program's full path instead of the `npx` 
 ## Settings
 
 - **`allowed_roots`**: the folders that import and export may use. Absolute paths only. Run `restart` after changing it. Example: `["/Users/you/Pictures/Exports"]` on macOS, or `["C:\\Users\\you\\Pictures\\Exports"]` on Windows (backslashes doubled in JSON).
-- **`poll_ms`**: how often the helper checks for answers from Lightroom, in milliseconds. Allowed range 50 to 1000, default 100. Leave it alone unless you have a reason.
+- **`poll_ms`**: how often the plugin checks for new requests while idle, in milliseconds. Allowed range 50 to 1000, default 50. After any request it checks every 5 ms for one second. Read when the plugin starts, so restart Lightroom after changing it.
 
 The three editing options (recovery snapshots, conflict checks, final visual review) are not in this file. Set them in Lightroom under **File → Plug-in Manager → Lightroom MCP**. They take effect immediately.
 

@@ -46,13 +46,20 @@ local function photo(id,path)
     function p:getRawMetadata(k)return self.raw[k]end
     function p:getFormattedMetadata(k)return self.formatted[k]end
     function p:getDevelopSettings()assert(not currentWrite,'Develop reads must remain outside catalog write gates');return copy(self.settings)end
-    function p:applyDevelopSettings(s)assert(currentWrite,'SDK write without gate');plainSettings(s);if self.failApply then error('simulated SDK write failure')end;for k,v in pairs(s)do self.settings[k]=copy(v)end
+    function p:applyDevelopSettings(s,history,flatten)assert(currentWrite,'SDK write without gate');plainSettings(s);if self.failApply then error('simulated SDK write failure')end;for k,v in pairs(s)do self.settings[k]=copy(v)end
+        self.history=self.history or {};self.history[#self.history+1]=history or false
+        -- Model of flattened Auto: concrete values are computed immediately.
+        if flatten and s.WhiteBalance=='Auto' then self.settings.WhiteBalance='Auto';self.settings.Temperature=4850;self.settings.Tint=7 end
+        if flatten and s.AutoTone then self.settings.AutoTone=nil;self.settings.Exposure2012=.35;self.settings.Shadows2012=22 end
         if s.MaskGroupBasedCorrections then
             self.masks={};for _,g in ipairs(s.MaskGroupBasedCorrections) do self.masks[g.CorrectionID]={kind=g.CorrectionMasks[1].What,values={local_Exposure=g.LocalExposure2012 or 0}} end
         end
     end
     function p:applyDevelopPreset(preset,plugin)assert(currentWrite);self.lastPresetPlugin=plugin;for k,v in pairs(preset.settings)do self.settings[k]=copy(v)end end
-    function p:createDevelopSnapshot(name,replace)assert(currentWrite);assert(replace==false);self.snapshots[#self.snapshots+1]={name=name,settings=copy(self.settings)}end
+    function p:createDevelopSnapshot(name,replace)assert(currentWrite);assert(replace==false);self.snapshots[#self.snapshots+1]={snapshotID='snap-'..uuid(),name=name,settings=copy(self.settings)}end
+    function p:getDevelopSnapshots()assert(not currentWrite);local out={};for _,x in ipairs(self.snapshots)do out[#out+1]={snapshotID=x.snapshotID,name=x.name}end;return out end
+    function p:applyDevelopSnapshot(id)assert(currentWrite);for _,x in ipairs(self.snapshots)do if x.snapshotID==id then self.settings=copy(x.settings);return end end;error('unknown snapshot')end
+    function p:deleteDevelopSnapshot(id)assert(currentWrite);if self.ignoreDelete then return end;for i,x in ipairs(self.snapshots)do if x.snapshotID==id then table.remove(self.snapshots,i);return end end end
     function p:setRawMetadata(k,v)assert(currentWrite);self.raw[k]=v;self.formatted[k]=v end
     function p:addKeyword(k)ready(k);assert(currentWrite);for _,old in ipairs(self.raw.keywords)do if old==k then return end end;self.raw.keywords[#self.raw.keywords+1]=k end
     function p:removeKeyword(k)assert(currentWrite);for i=#self.raw.keywords,1,-1 do if self.raw.keywords[i]==k then table.remove(self.raw.keywords,i)end end end
@@ -194,7 +201,13 @@ function controller.moveSelectedSpot(horizontal,vertical,x,y,source)
     spot[xKey]=spot[xKey]+(horizontal=='left' and -x or x);spot[yKey]=spot[yKey]+(vertical=='up' and -y or y)
 end
 function controller.deleteSelectedSpot()table.remove(localState().spots,selectedSpot);selectedSpot=nil end
-local imports={LrPrefs={prefsForPlugin=function()return editPrefs end},LrDate={currentTime=function()return os.time()end},LrApplication=App,LrApplicationView={getCurrentModuleName=function()return moduleName end,switchToModule=function(name)moduleName=name end},LrDevelopController=controller,LrUUID={generateUUID=uuid},LrFileUtils=File,LrPathUtils=Path,LrTasks={pcall=pcall,sleep=function()end,startAsyncTask=function(fn)fn()end},LrStringUtils={lower=string.lower,encodeBase64=function(s)return 'test-base64' end},LrExportSession=exporter}
+-- Stand-in for LrMD5.digest: deterministic 32 lowercase hex characters.
+local function md5(text)
+    local a,b=5381,52711
+    for i=1,#text do local byte=text:byte(i);a=(a*33+byte)%4294967296;b=(b*31+byte*7)%4294967296 end
+    return string.format('%08x%08x%08x%08x',a,b,(a+b)%4294967296,(a*3+b)%4294967296)
+end
+local imports={LrPrefs={prefsForPlugin=function()return editPrefs end},LrDate={currentTime=function()return os.time()end},LrApplication=App,LrApplicationView={getCurrentModuleName=function()return moduleName end,switchToModule=function(name)moduleName=name end},LrDevelopController=controller,LrUUID={generateUUID=uuid},LrMD5={digest=md5},LrFileUtils=File,LrPathUtils=Path,LrTasks={pcall=pcall,sleep=function()end,startAsyncTask=function(fn)fn()end},LrStringUtils={lower=string.lower,encodeBase64=function(s)return 'test-base64' end},LrExportSession=exporter}
 _G.import=function(name)return assert(imports[name],'Unmocked SDK import '..name)end
 _G._PLUGIN={path=root..'/plugin/LightroomMCP.lrplugin'}
 local C=require 'Catalog'
@@ -212,6 +225,84 @@ local function test(name,fn)
 end
 local function rejects(fn,code)local ok,e=pcall(fn);assert(not ok,'Expected rejection');if code then assert(tostring(e):find(code,1,true),tostring(e))end end
 local function call(name,a)return X.run(name,args(a))end
+-- Per-photo row of a grouped result (writes and default reads).
+local function outcome(r,photoRef)
+    for _,g in ipairs(r.results or {}) do for _,x in ipairs(g.photos) do
+        if x==photoRef then local row=U.clone(g);row.photos=nil;row.photo_ref=x;return row end
+    end end
+end
+-- The other accepted spelling of a reference.
+local function scoped(id)return C.identity(active)..':'..tostring(id or 1)end
+
+-- Result-size budget: what the assistant must read back after common calls.
+-- A realistic Lightroom Classic state has ~180 keys, half of the bytes in one
+-- profile look table, lens profile strings, RGB curves and a mask group.
+local function realisticSettings(id)
+    local schema=J.decode(read(root..'/plugin/LightroomMCP.lrplugin/develop.json')).properties
+    local defaults={Sharpness=40,SharpenRadius=1,SharpenDetail=25,ColorNoiseReduction=25,ColorNoiseReductionDetail=50,ColorNoiseReductionSmoothness=50,
+        LuminanceNoiseReductionDetail=50,ParametricShadowSplit=25,ParametricMidtoneSplit=50,ParametricHighlightSplit=75,GrainSize=25,GrainFrequency=50,
+        PostCropVignetteMidpoint=50,PostCropVignetteFeather=50,PostCropVignetteStyle=1,VignetteMidpoint=50,ColorGradeBlending=50,DefringePurpleHueLo=30,
+        DefringePurpleHueHi=70,DefringeGreenHueLo=40,DefringeGreenHueHi=60,PerspectiveScale=100,CropRight=1,CropBottom=1,LensProfileDistortionScale=100,
+        LensProfileVignettingScale=100,Temperature=5450,Tint=6,WhiteBalance='As Shot',ToneCurveName2012='Linear',ConvertToGrayscale=false,LensProfileEnable=1}
+    local s={}
+    for k,sch in pairs(schema) do
+        if defaults[k]~=nil then s[k]=defaults[k]
+        elseif k:match('^ToneCurvePV2012') then s[k]=J.array({0,0,255,255})
+        elseif sch.type=='boolean' then s[k]=false elseif sch.type=='string' then s[k]='' else s[k]=0 end
+    end
+    s.ToneCurvePV2012Red=J.array({0,0,60,52,128,128,200,206,255,255});s.ToneCurvePV2012Green=J.array({0,0,64,60,128,128,255,255});s.ToneCurvePV2012Blue=J.array({0,8,128,130,255,250})
+    for _,k in ipairs({'Calibration','ColorAdjustments','Detail','Effects','GrayscaleMix','LensCorrections','Retouch','SplitToning','ToneCurve','Transform','RedEye',
+        'MaskGroupBasedCorrections','CircularGradientBasedCorrections','GradientBasedCorrections','PaintBasedCorrections','LensBlur','PointColors','ColorGrading'}) do s['Enable'..k]=true end
+    local hex=string.rep('0123456789ABCDEF',120)
+    s.Look={Name='Adobe Color',Amount=1,UUID='B952C231111CD8E0ECCF14B86BAA7077',Group='Profiles',SupportsAmount=false,SupportsMonochrome=false,SupportsOutputReferred=false,
+        Copyright='Copyright 2018 Adobe Systems, Inc.',Parameters={Version='15.4',ProcessVersion='11.0',ConvertToGrayscale=false,CameraProfile='Adobe Standard',
+        LookTable='E1095149FDB39D7A057BAB208837E2E1',ToneCurvePV2012=J.array({0,0,22,16,40,35,127,127,224,230,240,246,255,255}),
+        RGBTable={Version=1,Dimensions=32,Gamma=2.2,Encoding='sRGB',Data=hex,Amount=1}}}
+    s.ProcessVersion='15.4';s.Version='16.0';s.CameraProfile='Adobe Color';s.CameraProfileDigest='D6AF5AEA62557FCE88BC099788BBD3CC';s.HasSettings=true;s.AlreadyApplied=false
+    s.LensProfileName='Adobe (Sony FE 24-70mm F2.8 GM II)';s.LensProfileFilename='SONY (Sony FE 24-70mm F2.8 GM II) - RAW.lcp';s.LensProfileDigest='A4CBBB4C3B0F6E4FA3B4C1E3B3E3B6C9'
+    s.LensProfileSetup='LensDefaults';s.LensProfileIsEmbedded=false;s.AutoGrayscaleMix=true;s.CurveRefineSaturation=100;s.GrainSeed=1234567;s.OverrideLookVignette=false
+    s.CropConstrainToWarp=0;s.ToneMapStrength=0;s.UprightVersion=151388160;s.UprightCenterMode=0;s.UprightFocalMode=0;s.UprightTransformCount=6;s.UprightPreview=false
+    s.UprightCenterNormX=.5;s.UprightCenterNormY=.5;s.UprightFocalLength35mm=35;s.UprightDependentDigest='00000000000000000000000000000000';s.UprightFourSegmentsCount=0
+    s.LensProfileChromaticAberrationScale=100;s.LensManualDistortionAmount=0;s.DefringeAmount=0;s.ColorGradeShadowHue=0;s.ColorGradeShadowSat=0;s.ColorGradeHighlightHue=0
+    s.ColorGradeHighlightSat=0;s.SaturationAdjustmentRedCompat=0;s.GrainAmountCompat=0;s.RedEyeInfo=J.array();s.RetouchInfo=J.array();s.RetouchAreas=J.array()
+    s.MaskGroupBasedCorrections=J.array({{What='Correction',CorrectionAmount=1,CorrectionActive=true,CorrectionName='Sky',CorrectionID='A1B2C3D4E5F60718293A4B5C6D7E8F90',
+        LocalExposure2012=-.35,LocalContrast2012=0,LocalHighlights2012=-20,LocalShadows2012=0,LocalClarity2012=0,LocalDehaze=.1,LocalSaturation=0,LocalTemperature=-4,LocalTint=0,
+        CorrectionMasks=J.array({{What='Mask/Image',MaskActive=true,MaskName='Sky 1',MaskBlendMode=0,MaskInverted=false,MaskValue=1,MaskSubType=2,MaskVersion=1,
+            MaskSyncID='0F1E2D3C4B5A69788796A5B4C3D2E1F0',MaskDigest='FEDCBA9876543210FEDCBA9876543210',ReferencePoint='0.500000 0.300000'}})}})
+    -- As-shot white balance and the light edit differ per photo.
+    s.Temperature=5200+(id*37)%600;s.Tint=(id*7)%13-6;s.Exposure2012=.25+(id%9)*.05;s.Shadows2012=10+id%15;s.Vibrance=8
+    local n=0;for _ in pairs(s) do n=n+1 end
+    return s,n
+end
+local function realisticCatalog(count)
+    active.path='/Users/photographer/Pictures/Lightroom/Lightroom Catalog-v13-3.lrcat'
+    for i=1,count do
+        local p=photo(i,'/Users/photographer/Pictures/2024/2024-06-12 Garden wedding/_DSC'..(4000+i)..'.ARW')
+        p.formatted.fileName='_DSC'..(4000+i)..'.ARW';p.formatted.dimensions='7008 x 4672';p.raw.fileFormat='RAW'
+        p.settings=realisticSettings(i);active.photosById[i]=p
+    end
+    active.selected={active.photosById[1]};active.target=active.photosById[1]
+end
+test('common results stay within their size budgets',function()
+    realisticCatalog(80);editPrefs={}
+    local settings,keys=realisticSettings(1)
+    local look=#J.encode(settings.Look);assert(keys>=175 and keys<=190 and look>=2400 and look<=2700,keys..' keys, look '..look)
+    local refs=J.array();for i=1,80 do refs[i]=ref(i) end
+    local edits=J.array();for i=1,37 do edits[i]={photo_ref=refs[i],settings={Exposure2012=.62,Contrast2012=12,Highlights2012=-30}} end
+    local sizes={}
+    local written=call('set_develop_settings',{edits=edits})
+    assert(#written.results==1 and #written.results[1].photos==37 and written.results[1].changed.Highlights2012==-30 and written.input_results==nil)
+    sizes.set37=#J.encode(written)
+    local one=call('get_develop_settings',{photo_id=refs[60]})
+    assert(one.edited and one.masks==1 and one.curve and one.profile=='Adobe Color' and one.settings.Exposure2012 and one.settings.Sharpness==nil and one.settings.Look==nil)
+    sizes.read1=#J.encode(one)
+    local all=call('get_develop_settings',{photo_ids=refs})
+    assert(all.common.settings.ToneCurvePV2012Red and #all.results==80 and math.abs(outcome(all,refs[42]).settings.Exposure2012-.55)<1e-9)
+    sizes.read80=#J.encode(all)
+    sizes.search50=#J.encode(call('search_photos',{scope='catalog',limit=50}))
+    print(string.format('result bytes: set_develop_settings x37 %d; get_develop_settings x1 %d, x80 %d; search_photos x50 %d',sizes.set37,sizes.read1,sizes.read80,sizes.search50))
+    assert(sizes.set37<1536 and sizes.read1<600 and sizes.read80<25*1024 and sizes.search50<2560)
+end)
 
 test('mask creation inspection edits inversion and deletion preserve other photos',function()
     local created=call('create_mask',{photo_id=ref(3),mask_type='subject'})
@@ -222,7 +313,7 @@ test('mask creation inspection edits inversion and deletion preserve other photo
     local edited=call('set_mask_settings',{photo_id=ref(3),mask_id=created.mask_id,settings={local_Exposure=.5,local_Contrast=12},expected_settings={local_Exposure=0}})
     assert(edited.settings.local_Exposure==.5 and edited.settings.local_Contrast==12 and edited.snapshot_name)
     assert(call('invert_mask',input).inverted)
-    assert(call('delete_mask',input).deleted and #call('list_masks',{photo_id=ref(3)}).masks==0)
+    assert(call('delete_mask',input).deleted and #(call('list_masks',{photo_id=ref(3)}).masks or {})==0)
     assert(#active.photosById[1].snapshots==0 and active.photosById[1].masks==nil and active.photosById[3].settings.Exposure2012==0)
 end)
 local function radialGeometry()
@@ -250,7 +341,7 @@ end)
 test('linear feather and angles account for nonsquare pixels in normalized coordinates',function()
     for _,angle in ipairs({-180,-90,0,35,90,180}) do
         local g={type='linear',center_x=.5,center_y=.4,angle=angle,feather=.3}
-        local r=call('create_mask',{photo_id=ref(),mask_type='linear',geometry=g})
+        local r=call('create_mask',{photo_id=ref(),mask_type='linear',geometry=g,space='native'})
         assert(math.abs((r.geometry.angle-angle+180)%360-180)<1e-5)
         assert(math.abs(r.geometry.feather-.3)<1e-5)
         local stored=active.photosById[1].settings.MaskGroupBasedCorrections[#active.photosById[1].settings.MaskGroupBasedCorrections].CorrectionMasks[1]
@@ -354,7 +445,7 @@ end)
 test('AI creation with no result is bounded and never reports a completed mask',function()
     createEmpty=true
     rejects(function()call('create_mask',{photo_id=ref(),mask_type='subject'})end,'MASK_CREATION_UNCONFIRMED')
-    assert(#call('list_masks',{photo_id=ref()}).masks==0 and #active.photosById[1].snapshots==1)
+    assert(#(call('list_masks',{photo_id=ref()}).masks or {})==0 and #active.photosById[1].snapshots==1)
 end)
 test('unsupported controller APIs fail before changing selection',function()
     local old=controller.createNewMask;controller.createNewMask=nil
@@ -364,7 +455,7 @@ end)
 test('red eye and cleanup opening honestly requires manual interaction',function()
     for _,kind in ipairs({'red_eye','pet_eye','heal','clone','heal_patchmatch'}) do
         local result=call('open_cleanup_tool',{photo_id=ref(3),tool=kind})
-        assert(result.requires_user_interaction and result.correction_applied==false)
+        assert(result.requires_user_interaction and not result.correction_applied)
         if kind=='red_eye' or kind=='pet_eye' then assert(eyeTool==kind)end
     end
     assert(#active.photosById[3].snapshots==0)
@@ -445,13 +536,13 @@ test('catalog identity stable and scoped',function()local one=C.identity(active)
 test('batch resolver caches numeric aliases and missing lookups per request',function()
     local lookups=0;local original=active.getPhotoByLocalId
     function active:getPhotoByLocalId(id)lookups=lookups+1;return original(self,id)end
-    local result=C.resolveMany(active,{'1',ref(1),'999','999'},{allow_partial=true})
+    local result=C.resolveMany(active,{'1',scoped(1),'999','999'},{allow_partial=true})
     assert(lookups==2 and #result.photos==1 and #result.items==4)
     assert(result.items[2].duplicate and result.items[3].status=='not_found')
     C.many(active,{'1'});assert(lookups==3,'Cache must end with request')
 end)
 test('scheduler canonicalizes aliases without violating unique input schema',function()
-    local prepared=X.prepare('set_rating',args({photo_ids=J.array({'1',ref(1)}),rating=3}))
+    local prepared=X.prepare('set_rating',args({photo_ids=J.array({'1',scoped(1)}),rating=3}))
     assert(#prepared.photo_ids==1)
     local result=X.run('set_rating',prepared);assert(result.updated==1)
 end)
@@ -523,7 +614,7 @@ test('Develop copy freezes source and cancellation retains completed chunk',func
     local result=X.run('copy_develop_settings',args({source_id=ref(1),target_ids=J.array({ref(2),ref(3)}),settings=J.array({'Exposure2012'}),chunk_size=1}),{
         check_cancel=function()checks=checks+1;if checks>2 then error('CANCELLED: test')end end,
         checkpoint=function(_,phase)if phase=='completed' then source.settings.Exposure2012=3 end end})
-    assert(result.state=='cancelled' and result.updated==1 and result.photos[2].status=='unattempted')
+    assert(result.state=='cancelled' and result.updated==1 and outcome(result,ref(3)).status=='unattempted' and result.operation_id==nil and result.input_results)
     assert(active.photosById[2].settings.Exposure2012==1 and active.photosById[3].settings.Exposure2012==0)
     source.settings.Exposure2012=1
     local frozen=X.run('copy_develop_settings',args({source_id=ref(1),target_ids=J.array({ref(2),ref(3)}),settings=J.array({'Exposure2012'}),chunk_size=1}),{
@@ -534,7 +625,7 @@ test('Develop SDK side-effect failure is uncertain and stops later photos',funct
     local p=active.photosById[2];local apply=p.applyDevelopSettings
     function p:applyDevelopSettings(settings)apply(self,settings);error('after side effect')end
     local result=call('copy_develop_settings',{source_id=ref(1),target_ids=J.array({ref(2),ref(3)}),settings=J.array({'Exposure2012'})})
-    assert(result.state=='partial' and result.photos[1].status=='uncertain' and result.photos[2].status=='unattempted')
+    assert(result.state=='partial' and outcome(result,ref(2)).status=='uncertain' and outcome(result,ref(3)).status=='unattempted')
 end)
 test('Develop checkpoint failure prevents later chunks',function()
     rejects(function()X.run('copy_develop_settings',args({source_id=ref(1),target_ids=J.array({ref(2),ref(3)}),settings=J.array({'Exposure2012'}),chunk_size=1}),{
@@ -628,7 +719,7 @@ test('strict scalar type rejects boolean exposure',function()rejects(function()c
 test('unknown Develop keys and extra args rejected',function()rejects(function()call('set_develop_settings',{photo_id=ref(),settings={Magic=1}})end,'Unknown field');rejects(function()call('get_develop_settings',{photo_id=ref(),debug=true})end,'Unknown field')end)
 test('Develop write snapshots previous state and reads back',function()
     local r=call('set_develop_settings',{photo_id=ref(),settings={Exposure2012=1.25,Contrast2012=12,HueAdjustmentBlue=-20}})
-    assert(r.photos[1].settings.Exposure2012==1.25);assert(#active.photosById[1].snapshots==1);assert(active.photosById[1].snapshots[1].settings.Exposure2012==0)
+    assert(outcome(r,ref()).changed.Exposure2012==1.25 and r.snapshots[ref()]);assert(#active.photosById[1].snapshots==1);assert(active.photosById[1].snapshots[1].settings.Exposure2012==0)
 end)
 test('editing preferences default off and snapshot overrides respect both directions',function()
     editPrefs={}
@@ -636,7 +727,7 @@ test('editing preferences default off and snapshot overrides respect both direct
     local policy=C.status().edit_preferences
     assert(policy.automatic_snapshots==false and policy.automatic_conflict_checks==false and policy.final_visual_review==false)
     local r=call('set_develop_settings',{photo_id=ref(),settings={Exposure2012=.1}})
-    assert(r.photos[1].status=='applied' and #active.target.snapshots==0)
+    assert(outcome(r,ref()).status=='applied' and #active.target.snapshots==0)
     call('set_develop_settings',{photo_id=ref(),settings={Exposure2012=.2},snapshot=true})
     assert(#active.target.snapshots==1)
     preferences.prefs().automaticSnapshots=true
@@ -651,7 +742,7 @@ test('ordinary singleton validates current state once and still verifies full re
     local p=active.target;local read=p.getDevelopSettings;local reads=0
     function p:getDevelopSettings()reads=reads+1;return read(self)end
     local r=call('set_develop_settings',{photo_id=ref(),settings={Exposure2012=.3}})
-    assert(reads==2 and r.photos[1].settings.Exposure2012==.3 and r.photos[1].status=='applied')
+    assert(reads==2 and outcome(r,ref()).changed.Exposure2012==.3 and outcome(r,ref()).status=='applied')
     rejects(function()call('set_develop_settings',{photo_id=ref(),settings={Temperature=-10}})end,'INVALID_WHITE_BALANCE')
     assert(p.settings.Exposure2012==.3)
 end)
@@ -662,7 +753,7 @@ test('automatic conflict checking catches changes during preparation without rea
     local function edit(settings,expected)return X.run('set_develop_settings',args({photo_id=ref(),settings=settings,expected_settings=expected}),ctx)end
     local result=edit({Exposure2012=1})
     assert(result.updated==0 and p.settings.Exposure2012==3 and #p.snapshots==0)
-    assert(result.photos[1].error:find('STALE_EDIT',1,true))
+    assert(outcome(result,ref()).error:find('STALE_EDIT',1,true))
     editPrefs.automaticConflictChecks=false
     result=edit({Exposure2012=1})
     assert(result.updated==1 and p.settings.Exposure2012==1)
@@ -679,7 +770,7 @@ test('local edits follow snapshot preference while explicit checks remain active
     assert(#active.target.snapshots==1)
 end)
 test('Develop timings separate catalog wait SDK application and verified readback',function()
-    local a=args({photo_id=ref(),settings={Exposure2012=.2},snapshot=false})
+    local a=args({photo_id=ref(),settings={Exposure2012=.2},snapshot=false,detail=true})
     local oldTime=imports.LrDate.currentTime;local now=0
     imports.LrDate.currentTime=function()return now end
     local writeGate=active.withWriteAccessDo
@@ -695,7 +786,7 @@ test('Develop timings separate catalog wait SDK application and verified readbac
     near(r.timings_ms.catalog_wait,400);near(r.timings_ms.catalog_write,300)
     near(r.timings_ms.sdk_apply,200);near(r.timings_ms.settings_read,60)
     near(r.timings_ms.readback,30);near(r.timings_ms.total,760)
-    assert(r.photos[1].settings.Exposure2012==.2 and #p.snapshots==0)
+    assert(outcome(r,ref()).changed.Exposure2012==.2 and #p.snapshots==0)
 end)
 test('heterogeneous edits share a gate and return exact independent readback',function()
     editPrefs={};C.identity(active);local gates=0;local gate=active.withWriteAccessDo
@@ -704,8 +795,8 @@ test('heterogeneous edits share a gate and return exact independent readback',fu
         {photo_ref=ref(1),settings={Exposure2012=.25},expected_settings={Exposure2012=0}},
         {photo_ref=ref(3),settings={Exposure2012=-.5,GrainAmount=15},expected_settings={Exposure2012=0}}})})
     assert(gates==1 and r.updated==2 and r.state=='completed')
-    assert(r.photos[1].settings.Exposure2012==.25 and r.photos[2].settings.Exposure2012==-.5)
-    assert(r.photos[2].settings.GrainAmount==15 and r.input_results[2].outcome=='applied')
+    assert(outcome(r,ref(1)).changed.Exposure2012==.25 and outcome(r,ref(3)).changed.Exposure2012==-.5)
+    assert(outcome(r,ref(3)).changed.GrainAmount==15 and r.input_results==nil and r.operation_id==nil)
     assert(active.photosById[2].settings.Exposure2012==0)
 end)
 test('heterogeneous preflight rejects invalid late photo before any mutation',function()
@@ -728,7 +819,7 @@ test('heterogeneous partial inputs keep identity mapping and lock every resolved
     assert(locks.keys[ref(1)] and locks.keys[ref(3)] and not locks.global and locks.write)
     local r=X.run('set_develop_settings',prepared)
     assert(r.updated==2 and r.state=='partial' and #r.input_results==3)
-    assert(r.input_results[2].status=='not_found' and r.photos[2].settings.Exposure2012==-.2)
+    assert(r.input_results[2].status=='not_found' and outcome(r,ref(3)).changed.Exposure2012==-.2)
 end)
 test('heterogeneous late preconditions and SDK failures retain truthful outcomes',function()
     editPrefs={}
@@ -739,19 +830,21 @@ test('heterogeneous late preconditions and SDK failures retain truthful outcomes
     local p=active.target;local apply=p.applyDevelopSettings
     function p:applyDevelopSettings(settings)apply(self,settings);error('after side effect')end
     r=X.run('set_develop_settings',a)
-    assert(r.photos[1].status=='uncertain' and r.photos[2].status=='unattempted' and r.updated==0)
+    assert(outcome(r,ref(1)).status=='uncertain' and outcome(r,ref(3)).status=='unattempted' and r.updated==0)
 end)
 test('heterogeneous chunks stop on cancellation with receipts and untouched remainder',function()
     local checks=0;local phases={}
     local r=X.run('set_develop_settings',args({edits=J.array({{photo_ref=ref(1),settings={Exposure2012=.5}},{photo_ref=ref(3),settings={Exposure2012=1}}}),chunk_size=1,snapshot=false}),{
         check_cancel=function()checks=checks+1;if checks>2 then error('CANCELLED: test')end end,
         checkpoint=function(_,phase)phases[#phases+1]=phase end})
-    assert(r.updated==1 and r.state=='cancelled' and r.photos[2].status=='unattempted')
+    assert(r.updated==1 and r.state=='cancelled' and outcome(r,ref(3)).status=='unattempted')
     assert(table.concat(phases,',')=='prepared,applying,completed' and active.photosById[3].settings.Exposure2012==0)
 end)
 test('bulk Develop reads preserve complete states and isolate failures and missing inputs',function()
     local p=active.photosById[3];function p:getDevelopSettings()error('read failure')end
-    local r=call('get_develop_settings',{photo_ids=J.array({'1',ref(1),ref(3),'999'}),allow_partial=true})
+    local compact=call('get_develop_settings',{photo_ids=J.array({scoped(1),ref(1),ref(3),'999'}),allow_partial=true})
+    assert(compact.state=='partial' and outcome(compact,ref(1)).settings.Temperature==5500 and outcome(compact,ref(3)).status=='failed' and #compact.input_results==4)
+    local r=call('get_develop_settings',{photo_ids=J.array({scoped(1),ref(1),ref(3),'999'}),allow_partial=true,detail=true})
     assert(r.state=='partial' and #r.photos==2 and #r.input_results==4)
     assert(U.equal(r.photos[1].settings,active.target.settings) and r.photos[1].status=='read')
     assert(r.photos[2].status=='failed' and r.input_results[2].status=='skipped' and r.input_results[4].status=='not_found')
@@ -760,12 +853,12 @@ test('bulk Develop reads preserve complete states and isolate failures and missi
 end)
 test('bulk Develop reads isolate nonserializable SDK settings',function()
     active.target.settings.Bad=0/0
-    local r=call('get_develop_settings',{photo_ids=J.array({ref(1),ref(3)})})
+    local r=call('get_develop_settings',{photo_ids=J.array({ref(1),ref(3)}),detail=true})
     assert(r.state=='partial' and r.photos[1].status=='failed' and r.photos[2].status=='read')
 end)
 test('bulk Develop response budget reports omitted rows without claiming complete state',function()
     active.target.settings.LargeFixture=string.rep('x',4*1024*1024)
-    local r=call('get_develop_settings',{photo_ids=J.array({ref(1),ref(3)})})
+    local r=call('get_develop_settings',{photo_ids=J.array({ref(1),ref(3)}),detail=true})
     assert(r.state=='partial' and r.photos[1].status=='omitted' and r.photos[1].settings==nil)
     assert(r.photos[2].status=='read' and r.photos[2].settings.Exposure2012==0)
 end)
@@ -812,7 +905,7 @@ test('relative and Kelvin Temperature use photo representation',function()
 end)
 test('copy full Develop state preserves nested settings',function()
     active.photosById[1].settings.Masks={one={Exposure=2,MaskID='abc'}}
-    local r=call('copy_develop_settings',{source_id=ref(1),target_ids=J.array({ref(2)})});assert(r.photos[1].settings.Masks.one.Exposure==2)
+    local r=call('copy_develop_settings',{source_id=ref(1),target_ids=J.array({ref(2)})});assert(active.photosById[2].settings.Masks.one.Exposure==2 and outcome(r,ref(2)).changed.Masks=='(nested)')
 end)
 test('copy subset leaves other settings unchanged',function()
     active.photosById[1].settings.Exposure2012=1;active.photosById[2].settings.Temperature=6000
@@ -858,7 +951,7 @@ test('preset lists keep deterministic order after SDK enumeration',function()
 end)
 test('plugin checkpoint creation and scope-aware application',function()
     local p=call('create_develop_preset',{photo_id=ref(),preset_name='Checkpoint',settings=J.array({'Exposure2012','ToneCurvePV2012'})})
-    assert(p.visible_in_develop==false and #pluginPresets==1)
+    assert(not p.visible_in_develop and #pluginPresets==1)
     call('apply_develop_preset',{preset_uuid=p.uuid,photo_ids=J.array({ref(2)})});assert(active.photosById[2].lastPresetPlugin==_PLUGIN)
     rejects(function()call('create_develop_preset',{photo_id=ref(),preset_name='Checkpoint',settings=J.array({'Exposure2012'})})end,'PRESET_EXISTS')
 end)
@@ -896,7 +989,7 @@ test('color labels use current set, clear custom text, and preserve other photos
         else assert(k=='colorNameForLabel');self.raw.colorNameForLabel=v;self.formatted.label='Custom set '..v end
     end
     for _,color in ipairs({'red','yellow','green','blue','purple','none'}) do
-        local r=call('set_color_label',{photo_ids=J.array({ref(), '1'}),color=color})
+        local r=call('set_color_label',{photo_ids=J.array({ref(),scoped(1)}),color=color})
         assert(r.updated==1 and r.photos[1].color==color)
         assert(r.photos[1].label==(color=='none' and '' or 'Custom set '..color))
         assert(call('get_photo_metadata',{photo_id=ref()}).metadata.label==r.photos[1].label)
@@ -923,7 +1016,7 @@ test('color labels batch distinct photo readback after commit',function()
         assert(not currentWrite and #photos==2 and #keys==1 and keys[1]=='colorNameForLabel');rawCalls=rawCalls+1
         local out={};for _,p in ipairs(photos) do out[p]={colorNameForLabel=p.raw.colorNameForLabel} end;return out
     end
-    local r=call('set_color_label',{photo_ids=J.array({ref(3),ref(1),'3'}),color='green'})
+    local r=call('set_color_label',{photo_ids=J.array({ref(3),ref(1),scoped(3)}),color='green'})
     assert(r.updated==2 and formattedCalls==1 and rawCalls==1)
     assert(r.photos[1].photo_ref==ref(3) and r.photos[1].label=='Review 3' and r.photos[1].color=='green')
     assert(r.photos[2].photo_ref==ref(1) and r.photos[2].label=='Review 1' and r.photos[2].color=='green')
@@ -947,7 +1040,7 @@ test('ratings/flags readback',function()local r=call('set_rating',{photo_ids=J.a
 test('GPS preserves altitude until explicit clear',function()
     active.photosById[1].raw.gpsAltitude=300
     local a={photo_ids=J.array({ref()}),latitude=52.5,longitude=13.4};call('set_gps',a);assert(active.photosById[1].raw.gpsAltitude==300)
-    a.clear_altitude=true;assert(call('set_gps',a).photos[1].altitude==J.null)
+    a.clear_altitude=true;assert(call('set_gps',a).photos[1].altitude==nil)
     a.altitude=10;rejects(function()call('set_gps',a)end,'INVALID_ARGUMENT')
 end)
 test('IPTC Unicode and clearing; locations do not alter GPS',function()
@@ -983,8 +1076,8 @@ test('collection deletion permits only empty sets and preserves photographs',fun
     rejects(function()call('delete_collection',{collection_name='Test'})end,'COLLECTION_SET_NOT_EMPTY')
     rejects(function()call('delete_collection',{collection_name='Test/Child'})end,'COLLECTION_SET_NOT_EMPTY')
     call('delete_collection',{collection_name='Test/Child/Photos'})
-    assert(call('delete_collection',{collection_name='Test/Child'}).photos_deleted==false)
-    assert(call('delete_collection',{collection_name='Test'}).photos_deleted==false)
+    assert(call('delete_collection',{collection_name='Test/Child'}).deleted=='Test/Child')
+    assert(not call('delete_collection',{collection_name='Test'}).photos_deleted)
     assert(#active.sets==0 and active.photosById[1] and active.photosById[2])
 end)
 test('smart collection writes rejected',function()local s=collection('Smart','smart');active.collections={s};rejects(function()call('add_to_collection',{collection_name='Smart',photo_ids=J.array({ref()})})end,'SMART_COLLECTION')end)
@@ -1002,8 +1095,7 @@ test('selection suppresses filmstrip fallback at the adapter',function()
     active.target=nil
     function active:getTargetPhotos()error('Must not read fallback filmstrip')end
     local r=call('get_selected_photos',{})
-    assert(not r.has_target_photo and r.target_photo_ref==J.null and r.total==0 and #r.photos==0 and not r.has_more)
-    assert(J.encode(r.photos)=='[]')
+    assert(r.target_photo_ref==nil and r.total==0 and r.photos==nil and not r.has_more and r.note=='No explicit selection')
 end)
 test('selection paging freezes order and active target across selection changes',function()
     local first=call('get_selected_photos',{limit=1})
@@ -1011,7 +1103,6 @@ test('selection paging freezes order and active target across selection changes'
     active.selected[2]=active.photosById[3];active.target=nil
     local nextPage=call('get_selected_photos',{query_id=first.query_id,limit=1,offset=1})
     assert(nextPage.total==2 and nextPage.photos[1].photo_ref==ref(2) and nextPage.target_photo_ref==ref(1))
-    assert(nextPage.has_target_photo)
     local refs=J.array({first.photos[1].photo_ref,nextPage.photos[1].photo_ref})
     local members=X.run('_sheet_members',args({photo_refs=refs}))
     assert(U.equal(members.photo_refs,refs))
@@ -1188,14 +1279,14 @@ test('zero stars clears with nil and reports zero',function()
     local p=active.photosById[1];local previous=p.setRawMetadata
     p.setRawMetadata=function(self,k,v)if k=='rating' then assert(v==nil) end;return previous(self,k,v)end
     local result=call('set_rating',{photo_ids=J.array({ref()}),rating=0})
-    assert(p.raw.rating==nil and result.photos[1].rating==0)
+    assert(p.raw.rating==nil and result.photos[1].rating==nil)
 end)
 
 test('numeric text identity resolves safely',function()assert(C.resolve(active,'3')==active.photosById[3])end)
 test('unique absolute path edits and returns canonical reference',function()
     local path=active.photosById[3].raw.path
     local result=call('set_develop_settings',{photo_id=path,settings={Exposure2012=.75}})
-    assert(result.photos[1].photo_ref==ref(3) and active.photosById[3].settings.Exposure2012==.75)
+    assert(outcome(result,ref(3)).status=='applied' and active.photosById[3].settings.Exposure2012==.75)
     assert(call('get_develop_settings',{photo_id=path}).photo_ref==ref(3))
 end)
 test('exact filename lookup does not choose partial matches',function()
@@ -1215,7 +1306,7 @@ test('duplicate filenames in different folders reject edits',function()
     assert(active.photosById[3].raw.rating==0 and active.photosById[4].raw.rating==0)
 end)
 test('aliases for one photo do not duplicate mutations',function()
-    local result=call('set_rating',{photo_ids=J.array({ref(3),'3',active.photosById[3].raw.path}),rating=4})
+    local result=call('set_rating',{photo_ids=J.array({ref(3),scoped(3),active.photosById[3].raw.path}),rating=4})
     assert(result.updated==1)
 end)
 test('Windows path and filename selectors are case insensitive',function()
@@ -1245,7 +1336,7 @@ test('plain-name removal detaches every same-named keyword only from targets',fu
     active.photosById[1].raw.keywords={one,two};active.photosById[3].raw.keywords={one,two}
     local result=call('set_keywords',{photo_ids=J.array({ref(1)}),remove_keywords=J.array({'same'})})
     assert(#active.photosById[1].raw.keywords==0 and #active.photosById[3].raw.keywords==2)
-    assert(#a.children==1 and #b.children==1 and #result.removed_keyword_paths==2 and result.catalog_keywords_deleted==false)
+    assert(#a.children==1 and #b.children==1 and #result.removed_keyword_paths==2 and not result.catalog_keywords_deleted)
 end)
 test('full-path removal remains exact',function()
     local a,b=keyword('A'),keyword('B');local one,two=keyword('Same',a),keyword('Same',b);a.children={one};b.children={two};active.keywords={a,b}
@@ -1261,7 +1352,7 @@ test('expanded EXIF and raw flash retain values and type',function()
     local p=active.photosById[1];p.formatted.cameraSerialNumber='SN-123';p.formatted.exposureProgram='Manual';p.formatted.dateTimeDigitized='2026-10-18';p.raw.flash=false;p.raw.exposureBias=-.67
     local out=call('get_photo_metadata',{photo_id=ref()})
     assert(out.exif.cameraSerialNumber=='SN-123' and out.exif.exposureProgram=='Manual' and out.exif_raw.flash==false and out.exif_raw.exposureBias==-.67)
-    assert(out.metadata.cameraSerialNumber=='SN-123' and out.exif.focalLength35mm==J.null)
+    assert(out.metadata.cameraSerialNumber=='SN-123' and out.exif.focalLength35mm==nil)
 end)
 test('IPTC contact and editorial updates survive readback/export',function()
     local patch={photo_ids=J.array({ref()}),creator_email='artist@example.com',creator_address='Atelier 3',provider='Example provider',source='Archive',description_writer='Editor',job_identifier='Story-42',instructions='Private review',iptc_subject_code='01000000'}
@@ -1275,7 +1366,7 @@ end)
 test('unsupported metadata fields do not fail complete metadata retrieval',function()
     local p=active.photosById[1];local old=p.getFormattedMetadata
     p.getFormattedMetadata=function(self,k)if k=='subjectDistance' then error('Unsupported SDK key')end;return old(self,k)end
-    local out=call('get_photo_metadata',{photo_id=ref()});assert(out.exif.subjectDistance==J.null)
+    local out=call('get_photo_metadata',{photo_id=ref()});assert(out.exif.subjectDistance==nil)
     local found=false;for _,key in ipairs(out.unsupported_fields)do if key=='exif.subjectDistance' then found=true end end;assert(found)
 end)
 test('recursive manifest preserves identical filenames in separate folders',function()
@@ -1306,7 +1397,7 @@ test('scheduled lookup returns ambiguous and missing candidates while edits stay
     local found=J.decode(read(B.dir('responses')..'/'..ambiguous..'.json'))
     assert(found.ok and found.result.ambiguous and found.result.total==2 and #found.result.photos==2)
     local empty=J.decode(read(B.dir('responses')..'/'..missing..'.json'))
-    assert(empty.ok and not empty.result.ambiguous and empty.result.total==0 and #empty.result.photos==0)
+    assert(empty.ok and not empty.result.ambiguous and empty.result.total==0 and empty.result.photos==nil)
     assert(J.decode(read(B.dir('responses')..'/'..edit..'.json')).error.code=='AMBIGUOUS_PHOTO')
     assert(active.photosById[3].raw.rating==0 and active.photosById[4].raw.rating==0)
 end)
@@ -1349,16 +1440,26 @@ test('malformed envelopes cannot block valid or legacy queued requests',function
 end)
 test('running idle worker has no error and start does not duplicate it',function()
     setupMailbox();write(B.root..'/config.json',J.encode({poll_ms=100}))
-    local tasks=imports.LrTasks;local oldStart,oldSleep=tasks.startAsyncTask,tasks.sleep
+    local tasks=imports.LrTasks;local oldStart,oldSleep,oldPcall=tasks.startAsyncTask,tasks.sleep,tasks.pcall
     local worker;local starts=0
     tasks.startAsyncTask=function(fn)starts=starts+1;worker=coroutine.create(fn)end
     tasks.sleep=function()coroutine.yield()end
+    -- Like LrTasks.pcall, this may be yielded across; plain pcall cannot in Lua 5.1.
+    tasks.pcall=function(fn,...)
+        local co=coroutine.create(fn)
+        local function step(ok,...)
+            if not ok then return false,... end
+            if coroutine.status(co)=='dead' then return true,... end
+            return step(coroutine.resume(co,coroutine.yield(...)))
+        end
+        return step(coroutine.resume(co,...))
+    end
     _G.LightroomMCPWorker=nil
     B.start();assert(coroutine.resume(worker))
     assert(_G.LightroomMCPWorker.status=='idle' and _G.LightroomMCPWorker.error==nil)
     B.start();assert(starts==1)
     B.stop();assert(coroutine.resume(worker));assert(coroutine.status(worker)=='dead')
-    tasks.startAsyncTask=oldStart;tasks.sleep=oldSleep;_G.LightroomMCPWorker=nil
+    tasks.startAsyncTask=oldStart;tasks.sleep=oldSleep;tasks.pcall=oldPcall;_G.LightroomMCPWorker=nil
 end)
 test('scheduler overlaps different photos but serializes aliases of one photo',function()
     setupMailbox()
@@ -1648,6 +1749,24 @@ test('sheet validates per-operation cache candidates and falls back for stale ce
         assert(read(folder..'/1.jpg')==jpeg and read(folder..'/2.jpg')==jpeg)
     end)
 end)
+test('sheet scene facts use one batch read and only when requested',function()
+    local a=sheetFixture({1,2},'auto');local reads=0;local raw=active.batchGetRawMetadata
+    function active:batchGetRawMetadata(p,k)reads=reads+1;return raw(self,p,k)end
+    local p1,p2=active.photosById[1],active.photosById[2]
+    p1.raw.dateTimeOriginal=1000;p1.raw.isoSpeedRating=400;p1.raw.shutterSpeed=.01;p1.raw.aperture=2.8;p1.raw.cameraModel='Z 6';p1.raw.editCount=3
+    p2.raw.editCount=0
+    previewScheduler(function()
+        local r=require('IO').sheetThumbnails(a)
+        assert(r.cells[1].facts==nil)
+        local plain=reads;local before=reads;a.facts=true
+        r=require('IO').sheetThumbnails(a)
+        local f=r.cells[1].facts
+        assert(f.t==1000 and f.iso==400 and f.ss==.01 and f.f==2.8 and f.cam=='Z 6' and f.ed==true)
+        assert(r.cells[2].facts.ed==false and r.cells[2].facts.cam==nil)
+        assert(reads-before==plain+1)
+    end)
+    active.batchGetRawMetadata=raw
+end)
 test('fresh sheet rejects unsupported guarantee without exporting',function()
     local a=sheetFixture({1},'fresh');lastExport=nil
     rejects(function()require('IO').sheetThumbnails(a)end,'FRESH_PREVIEW_UNAVAILABLE')
@@ -1813,6 +1932,448 @@ test('failed durable checkpoint retains running claim and recovery barrier',func
     rejects(B.tick,'RECEIPT_FAILED');U.atomic=original
     assert(exists(B.dir('running')..'/'..id..'.json') and not exists(B.dir('responses')..'/'..id..'.json'))
     assert(active.photosById[1].settings.Exposure2012==0 and #active.photosById[1].snapshots==0)
+end)
+test('new Color Grading, B&W, Calibration and lens keys validate, write and read back',function()
+    local settings={ColorGradeBlending=60,ColorGradeGlobalHue=200,ColorGradeGlobalSat=5,ColorGradeGlobalLum=-3,ColorGradeMidtoneHue=30,ColorGradeMidtoneSat=8,ColorGradeMidtoneLum=2,
+        ColorGradeShadowLum=-10,ColorGradeHighlightLum=6,SplitToningShadowHue=215,SplitToningShadowSaturation=18,SplitToningHighlightHue=45,SplitToningHighlightSaturation=12,SplitToningBalance=-20,
+        ConvertToGrayscale=true,GrayMixerRed=10,GrayMixerOrange=-5,GrayMixerYellow=0,GrayMixerGreen=-30,GrayMixerAqua=4,GrayMixerBlue=-40,GrayMixerPurple=3,GrayMixerMagenta=1,
+        ShadowTint=-4,RedHue=6,RedSaturation=10,GreenHue=-8,GreenSaturation=5,BlueHue=-12,BlueSaturation=20,
+        DefringePurpleAmount=2,DefringePurpleHueLo=30,DefringePurpleHueHi=70,DefringeGreenAmount=1,DefringeGreenHueLo=40,DefringeGreenHueHi=60,AutoLateralCA=1,
+        VignetteAmount=15,VignetteMidpoint=50,LensProfileDistortionScale=100,LensProfileVignettingScale=120,PerspectiveX=-5,PerspectiveY=3,PostCropVignetteHighlightContrast=40}
+    local r=call('set_develop_settings',{photo_id=ref(),settings=settings,snapshot=false})
+    local row=outcome(r,ref());assert(row.status=='applied',tostring(row.error))
+    for k,v in pairs(settings) do assert(active.photosById[1].settings[k]==v,k) end
+    assert(row.changed.ConvertToGrayscale==true and row.changed.ColorGradeGlobalHue==200)
+    local history=active.photosById[1].history;assert(history[#history]=='Lightroom MCP: lens and geometry, color grading and more',history[#history])
+    rejects(function()call('set_develop_settings',{photo_id=ref(),settings={ColorGradeGlobalHue=361}})end,'exceeds maximum')
+    rejects(function()call('set_develop_settings',{photo_id=ref(),settings={GrayMixerBlue=-101}})end,'below minimum')
+    rejects(function()call('set_develop_settings',{photo_id=ref(),settings={DefringePurpleHueLo=20}})end,'below minimum')
+    rejects(function()call('set_develop_settings',{photo_id=ref(),settings={AutoLateralCA=.5}})end,'must be integer')
+    rejects(function()call('set_develop_settings',{photo_id=ref(),settings={DefringeGreenHueLo=50,DefringeGreenHueHi=50}})end,'INVALID_DEFRINGE')
+    call('set_develop_settings',{photo_id=ref(),settings={DefringePurpleHueHi=45},snapshot=false})
+    rejects(function()call('set_develop_settings',{photo_id=ref(),settings={DefringePurpleHueLo=50}})end,'INVALID_DEFRINGE')
+end)
+test('history step names describe what changed',function()
+    local D=require 'Develop'
+    assert(D.historyName({Exposure2012=1,Temperature=5000})=='Lightroom MCP: tone and color')
+    assert(D.historyName({SplitToningShadowHue=200})=='Lightroom MCP: color grading')
+    assert(D.historyName({GrainAmount=10})=='Lightroom MCP: effects')
+    call('set_develop_settings',{photo_id=ref(),settings={Exposure2012=.5,Vibrance=5}})
+    local h=active.photosById[1].history;assert(h[#h]=='Lightroom MCP: tone and color',h[#h])
+    call('copy_develop_settings',{source_id=ref(1),target_ids=J.array({ref(3)}),settings=J.array({'Exposure2012'}),snapshot=false})
+    h=active.photosById[3].history;assert(h[#h]=='Lightroom MCP: copy tone',h[#h])
+end)
+test('copy scopes and preset effects classify the new keys',function()
+    local p=active.photosById[1]
+    for k,v in pairs({SplitToningShadowHue=210,GrayMixerBlue=-20,RedHue=8,PerspectiveX=4,DefringePurpleAmount=3,VignetteAmount=-10}) do p.settings[k]=v end
+    local r=call('copy_develop_settings',{source_id=ref(1),target_ids=J.array({ref(3)}),settings=J.array({'SplitToningShadowHue','GrayMixerBlue','RedHue'}),snapshot=false})
+    local t=active.photosById[3].settings
+    assert(outcome(r,ref(3)).status=='applied' and t.SplitToningShadowHue==210 and t.GrayMixerBlue==-20 and t.RedHue==8 and t.PerspectiveX==nil and t.VignetteAmount==nil)
+    local E=require 'PresetEffects'
+    local f=E.summarize({SplitToningShadowHue=1,ColorGradeBlending=50,GrayMixerRed=1,RedHue=1,ShadowTint=1,PerspectiveX=1,DefringeGreenAmount=1,AutoLateralCA=1,VignetteAmount=1,LensProfileDistortionScale=100,PostCropVignetteAmount=-5}).families
+    assert(#f.color_grading==2 and #f.black_white_mix==1 and #f.calibration==2 and #f.geometry_optics==5 and #f.texture_detail==1)
+end)
+test('auto adjustments flatten Auto without changing selection and report readback',function()
+    moduleName='library';local before=active.target;local selected=#active.selected
+    local r=call('apply_auto_adjustments',{photo_ids=J.array({ref(1),ref(3)}),tone=true,white_balance=true,snapshot=false,detail=true})
+    assert(r.updated==2 and r.history_name=='Lightroom MCP: auto tone and white balance')
+    assert(#r.results==1,'identical outcomes share one entry')
+    for _,id in ipairs({1,3}) do
+        local row=outcome(r,ref(id));local p=active.photosById[id]
+        assert(row.status=='applied' and row.changed.WhiteBalance=='Auto' and row.changed.Temperature==4850 and row.changed.Exposure2012==.35)
+        assert(p.history[#p.history]=='Lightroom MCP: auto tone and white balance')
+    end
+    assert(active.target==before and #active.selected==selected and moduleName=='library')
+    r=call('apply_auto_adjustments',{photo_id=ref(1),white_balance=true,snapshot=false})
+    local row=outcome(r,ref(1));assert(row.status=='applied' and row.message and next(row.changed)==nil)
+    rejects(function()call('apply_auto_adjustments',{photo_id=ref(1),tone=false,white_balance=false})end,'INVALID_ARGUMENT')
+    rejects(function()call('apply_auto_adjustments',{photo_id=ref(1)})end,'INVALID_ARGUMENT')
+    rejects(function()call('apply_auto_adjustments',{photo_id=ref(1),photo_ids=J.array({ref(3)}),tone=true})end,'INVALID_ARGUMENT')
+end)
+test('snapshots can be listed, applied with readback and preconditions, and deleted with confirmation',function()
+    local p=active.photosById[1]
+    local created=call('create_snapshot',{photo_id=ref(),name='Before'})
+    assert(created.snapshot_id)
+    call('set_develop_settings',{photo_id=ref(),settings={Exposure2012=1.5},snapshot=false})
+    local listed=call('list_snapshots',{photo_id=ref()})
+    assert(#listed.snapshots==1 and listed.snapshots[1].snapshot_id==created.snapshot_id and listed.snapshots[1].name==created.name and listed.snapshots[1].sdk_id==nil)
+    rejects(function()call('apply_snapshot',{photo_id=ref(),snapshot_id=created.snapshot_id,expected_settings={Exposure2012=0}})end,'STALE_EDIT')
+    assert(p.settings.Exposure2012==1.5)
+    rejects(function()call('apply_snapshot',{photo_id=ref(),snapshot_id='missing'})end,'SNAPSHOT_NOT_FOUND')
+    local r=call('apply_snapshot',{photo_id=ref(),snapshot_id=created.snapshot_id,expected_settings={Exposure2012=1.5},snapshot=true})
+    local row=outcome(r,ref());assert(row.status=='applied' and row.changed.Exposure2012==0 and p.settings.Exposure2012==0)
+    assert(r.snapshots[ref()] and #p.snapshots==2 and r.snapshot==nil)
+    rejects(function()call('delete_snapshot',{photo_id=ref(),snapshot_id=created.snapshot_id})end,'required')
+    rejects(function()call('delete_snapshot',{photo_id=ref(),snapshot_id=created.snapshot_id,confirm=false})end,'not an allowed value')
+    local d=call('delete_snapshot',{photo_id=ref(),snapshot_id=created.snapshot_id,confirm=true})
+    assert(d.deleted.snapshot_id==created.snapshot_id and #d.snapshots==1 and #p.snapshots==1)
+    p.ignoreDelete=true
+    rejects(function()call('delete_snapshot',{photo_id=ref(),snapshot_id=d.snapshots[1].snapshot_id,confirm=true})end,'DELETE_UNVERIFIED')
+    local _,resources=X.prepare('apply_snapshot',args({photo_id=ref(),snapshot_id='x'}))
+    assert(resources.write and not resources.global)
+end)
+test('single-photo Develop writes skip the redundant prepared checkpoint only without snapshots',function()
+    local phases={}
+    local function run(extra)phases={};X.run('set_develop_settings',args(extra),{check_cancel=function()end,checkpoint=function(_,phase)phases[#phases+1]=phase end})return table.concat(phases,',') end
+    assert(run({photo_id=ref(),settings={Exposure2012=.3},snapshot=false})=='applying,completed')
+    assert(run({photo_id=ref(),settings={Exposure2012=.4},snapshot=true})=='prepared,applying,completed')
+    local failing=function(_,phase)if phase=='applying' then error('disk full')end end
+    rejects(function()X.run('set_develop_settings',args({photo_id=ref(),settings={Exposure2012=2},snapshot=false}),{check_cancel=function()end,checkpoint=failing})end,'disk full')
+    assert(active.photosById[1].settings.Exposure2012==.4)
+end)
+test('search filters build one SDK descriptor and fall back only for virtual copy, aperture and shutter',function()
+    local r=call('search_photos',{camera='Z 6',lens='24-70',iso={min=100,max=800},focal_length={max=50},min_rating=3,flag='reject',color_label='none',edited=false,file_type='jpeg',text='harbour'})
+    local d=active.lastSearch.searchDesc;local by={}
+    for _,x in ipairs(d) do by[(x.criteria or 'text')..(x.operation or '')]=x end
+    assert(d.combine=='intersect' and by['camera'..'all'].value=='Z 6' and by.lensall.value=='24-70' and by['isoSpeedRating>='].value==100 and by['isoSpeedRating<='].value==800)
+    assert(by['focalLength<='].value==50 and not by['focalLength>='] and by['rating>='].value==3 and by['pick=='].value==-1 and by['labelColor=='].value=='none')
+    assert(by.hasAdjustmentsisFalse and by['fileFormat=='].value=='JPG' and by.text.combine=='union' and #by.text==3 and r.total==3)
+    rejects(function()call('search_photos',{flag='maybe'})end,'not an allowed value')
+    rejects(function()call('search_photos',{file_type='gif'})end,'not an allowed value')
+    rejects(function()call('search_photos',{iso={min=800,max=100}})end,'INVALID_RANGE')
+    rejects(function()call('search_photos',{iso={}})end,'is empty')
+    rejects(function()call('search_photos',{include_subfolders=true,rating=1})end,'INVALID_ARGUMENT')
+    active.photosById[3].raw.aperture=2.8;active.photosById[1].raw.aperture=8
+    function active:findPhotos()error('Descriptor must not run for metadata-only filters')end
+    local v=call('search_photos',{virtual_copy=true});assert(v.total==1 and v.photos[1].photo_ref==ref(2))
+    local ap=call('search_photos',{aperture={max=4},virtual_copy=false});assert(ap.total==1 and ap.photos[1].photo_ref==ref(3))
+    rejects(function()call('search_photos',{query_id=ap.query_id,camera='X'})end,'INVALID_ARGUMENT')
+end)
+local function folder(path,photos,children)
+    local f={path=path,photos=photos or {},children=children or {}}
+    function f:getPath()return self.path end
+    function f:getName()return self.path:match('[^/]+$')end
+    function f:getChildren()return self.children end
+    function f:getPhotos(deep)local out={};for _,p in ipairs(self.photos)do out[#out+1]=p end
+        if deep then for _,child in ipairs(self.children)do for _,p in ipairs(child:getPhotos(true))do out[#out+1]=p end end end;return out end
+    return f
+end
+test('folder tree pages with depth limit and folder and collection search use exact membership',function()
+    local p=active.photosById
+    local leaf=folder('/Photos/2026/Trip',{p[3]});local year=folder('/Photos/2026',{p[2]},{leaf});local root=folder('/Photos',{p[1]},{year})
+    local byPath={['/Photos']=root,['/Photos/2026']=year,['/Photos/2026/Trip']=leaf}
+    function active:getFolders()return {root}end
+    function active:getFolderByPath(path)return byPath[path]end
+    local t=call('list_folders',{})
+    assert(t.total==2 and t.folders[1].path=='/Photos' and t.folders[1].photo_count==1 and t.folders[2].child_count==1 and t.folders[2].parent=='/Photos')
+    local deep=call('list_folders',{depth=5,limit=1,offset=2});assert(deep.total==3 and deep.folders[1].path=='/Photos/2026/Trip' and deep.folders[1].depth==3)
+    assert(call('list_folders',{parent='/Photos/2026'}).folders[1].path=='/Photos/2026/Trip')
+    rejects(function()call('list_folders',{parent='/Missing'})end,'FOLDER_NOT_FOUND')
+    function active:findPhotos()return {p[1],p[2],p[3]}end
+    assert(call('search_photos',{folder='/Photos/2026'}).total==1)
+    assert(call('search_photos',{folder='/Photos/2026',include_subfolders=true,rating=0}).total==2)
+    rejects(function()call('search_photos',{folder='/Missing'})end,'FOLDER_NOT_FOUND')
+    local smart=collection('Best','smart');smart.localIdentifier=77;smart.photos={p[3]}
+    function smart:getSearchDescription()return {combine='intersect',{criteria='rating',operation='>=',value=4}}end
+    local regular=collection('Plain','collection');regular.localIdentifier=78
+    function regular:getSearchDescription()error('This function can only be called by a smart collection')end
+    active.collections={smart,regular}
+    local listed=call('list_collections',{include_smart_rules=true})
+    assert(listed.collections[1].id=='77' and listed.collections[1].smart and listed.collections[1].search_description[1].criteria=='rating')
+    assert(listed.collections[2].search_description==nil and not listed.collections[2].smart)
+    assert(call('list_collections',{}).collections[1].search_description==nil)
+    local s=call('search_photos',{collection_id='77',folder='/Photos',include_subfolders=true});assert(s.total==1 and s.photos[1].photo_ref==ref(3))
+    rejects(function()call('search_photos',{collection_id='999'})end,'COLLECTION_NOT_FOUND')
+    assert(call('get_collection_photos',{collection_name='Best'}).photos[1].photo_ref==ref(3))
+end)
+test('create_collection can create a set inside a named parent set',function()
+    local r=call('create_collection',{name='2026',parent='Travel',kind='set'})
+    assert(r.kind=='set' and r.path=='Travel/2026' and #active.sets[1].sets==1 and #active.sets[1].sets[1].collections==0)
+    local c=call('create_collection',{name='Lisbon',parent='Travel/2026'});assert(c.kind=='collection' and #active.sets[1].sets[1].collections==1)
+    rejects(function()call('create_collection',{name='2026',parent='Travel',kind='set'})end,'COLLECTION_EXISTS')
+end)
+test('virtual copies select briefly and restore source, selection and active photo',function()
+    local p=active.photosById;local made=0
+    active.sources={'folder-A'};active.kAllPhotos='all'
+    function active:getActiveSources()return self.sources end
+    function active:setSelectedPhotos(target,others)
+        -- Photo 3 is outside the current source until All Photographs is shown.
+        local ok=true;for _,x in ipairs(others)do if x==p[3] and self.sources[1]~='all' then ok=false end end
+        if ok then self.target=target;self.selected=others end
+    end
+    function active:createVirtualCopies(name)
+        assert(not currentWrite,'createVirtualCopies must run outside a write gate')
+        local out={};for _,src in ipairs(self.selected)do made=made+1;local id=200+made;local copy=photo(id,src.raw.path);copy.raw.isVirtualCopy=true;copy.raw.masterPhoto=src.raw.masterPhoto or src;copy.formatted.copyName=name;self.photosById[id]=copy;out[#out+1]=copy end;return out
+    end
+    local r=call('create_virtual_copy',{photo_ids=J.array({ref(1),ref(3)}),copy_name='Warm'})
+    assert(r.created==2 and r.selection_restored and r.copies[1].master_ref==ref(1) and r.copies[2].master_ref==ref(3) and r.copies[1].copy_name=='Warm')
+    assert(active.sources[1]=='folder-A' and active.target==p[1] and #active.selected==2 and active.selected[2]==p[2])
+    local none=false;imports.LrSelection={selectNone=function()none=true;active.target=nil;active.selected={}end}
+    active.target=nil;active.selected={}
+    local again=call('create_virtual_copy',{photo_ids=J.array({ref(1)})});assert(again.created==1 and none and active.target==nil)
+    function active:createVirtualCopies()error('simulated failure')end
+    active.target=p[2];active.selected={p[2]}
+    rejects(function()call('create_virtual_copy',{photo_ids=J.array({ref(1)})})end,'simulated failure')
+    assert(active.target==p[2] and active.selected[1]==p[2])
+    local _,resources=X.prepare('create_virtual_copy',args({photo_ids=J.array({ref(1)})}));assert(resources.write and resources.global)
+end)
+test('preview benchmark times SDK callbacks without a cache race or selection change',function()
+    local date,tasks=imports.LrDate,imports.LrTasks;local oldTime,oldSleep=date.currentTime,tasks.sleep
+    local now,pending=0,nil
+    date.currentTime=function()return now end
+    tasks.sleep=function(seconds)now=now+seconds;if pending and now>=.5 then local cb=pending;pending=nil;cb('\255\216\255\192\0\11\8\0\171\1\0\1\1\17\0\255\217')end end
+    local big='\255\216\255\192\0\11\8\15\160\23\112\1\1\17\0\255\217'
+    local p1,p2=active.photosById[1],active.photosById[2];local held={}
+    function p1:requestJpegThumbnail(w,h,cb)now=now+.1;cb(big);pending=cb;local r={};held[#held+1]=r;return r end
+    function p2:requestJpegThumbnail(w,h,cb)cb(nil,'error loading thumb');return {}end
+    p1.raw.lastEditTime=123
+    local before,target=#active.selected,active.target
+    local r=X.run('_benchmark_previews',args({edges={256}}),{check_cancel=function()end})
+    assert(#r.photos==2 and r.selected==2 and active.target==target and #active.selected==before)
+    local a=r.photos[1];local s=a.sdk[1]
+    assert(a.file_format=='RAW' and a.width==4000 and a.last_edit_time==123 and a.has_adjustments==J.null)
+    assert(s.requested_edge==256 and s.first_callback_ms==100 and s.callback_count==2 and s.width==6000 and s.height==4000 and s.bytes==#big)
+    assert(s.callbacks[2].width==256 and s.callbacks[2].height==171 and s.error==nil and s.request_returned)
+    assert(now>2 and now<2.3,'each photo listens about one second after its first callback')
+    local e=r.photos[2].sdk[1];assert(e.callback_count==1 and e.error=='error loading thumb' and e.width==nil)
+    assert(r.photos[1].image==nil and r.photos[1].sdk[1].callbacks[1].data==nil)
+    -- Limit caps photos; edges run one request at a time per photo.
+    local edges={}
+    function p1:requestJpegThumbnail(w,h,cb)edges[#edges+1]=w;cb(big);return {}end
+    r=X.run('_benchmark_previews',args({limit=1}))
+    assert(#r.photos==1 and table.concat(edges,',')=='256,512,1024,2048')
+    date.currentTime=oldTime;tasks.sleep=oldSleep
+end)
+test('preview benchmark records a missing callback after fifteen seconds and honours cancellation',function()
+    local date,tasks=imports.LrDate,imports.LrTasks;local oldTime,oldSleep=date.currentTime,tasks.sleep
+    local now,late=0,nil
+    date.currentTime=function()return now end;tasks.sleep=function(seconds)now=now+seconds end
+    local p1=active.photosById[1]
+    function p1:requestJpegThumbnail(w,h,cb)late=cb;return {}end
+    local r=X.run('_benchmark_previews',args({limit=1,edges={512}}),{check_cancel=function()end})
+    local s=r.photos[1].sdk[1]
+    assert(now>=15 and now<15.1 and s.callback_count==0 and s.first_callback_ms==J.null and s.error:find('no callback',1,true))
+    late('\255\216');assert(s.callback_count==0 and #s.callbacks==0,'late callbacks are ignored')
+    local checks=0
+    rejects(function()X.run('_benchmark_previews',args({limit=1,edges={512}}),{check_cancel=function()checks=checks+1;if checks>3 then error('CANCELLED') end end})end,'CANCELLED')
+    assert(now<45)
+    tasks.sleep=oldSleep;date.currentTime=oldTime
+    active.target=nil
+    rejects(function()X.run('_benchmark_previews',args())end,'NO_SELECTION')
+    rejects(function()X.run('_benchmark_previews',args({limit=51}))end)
+    local _,resources=X.prepare('_benchmark_previews',args());assert(not resources.write and resources.global)
+end)
+test('after-edit benchmark nudges exposure, requests once in phase B and restores the exact value',function()
+    local date,tasks=imports.LrDate,imports.LrTasks;local oldTime,oldSleep=date.currentTime,tasks.sleep
+    local now=0;date.currentTime=function()return now end;tasks.sleep=function(s)now=now+s end
+    local p=active.target;p.settings.Exposure2012=.37;p.raw.fileSize=90000000;local seen,requests={},0
+    local apply=p.applyDevelopSettings
+    function p:applyDevelopSettings(s,h,f)seen[#seen+1]=s.Exposure2012;assert(h=='Lightroom MCP: benchmark');return apply(self,s,h,f)end
+    function p:requestJpegThumbnail(w,h,cb)requests=requests+1;assert(w==512 and h==512);now=now+2;cb('\255\216\255\192\0\11\8\1\85\2\0\1\1\17\0\255\217');return {}end
+    local info=X.run('_benchmark_after_edit',args({phase='info'}))
+    assert(info.file_size==90000000 and info.file_format=='RAW' and #seen==0)
+    local a=X.run('_benchmark_after_edit',args({phase='A',wait_seconds=10}),{check_cancel=function()end})
+    assert(requests==0 and a.restored and a.callbacks==nil and now>=10 and p.settings.Exposure2012==.37)
+    local b=X.run('_benchmark_after_edit',args({phase='B',wait_seconds=30}),{check_cancel=function()end})
+    assert(requests==1 and b.restored and #b.callbacks==1 and b.callbacks[1].ms==2000 and b.callbacks[1].width==512 and b.callbacks[1].height==341)
+    assert(#seen==4 and math.abs(seen[1]-.38)<1e-9 and seen[2]==.37 and seen[4]==.37 and p.settings.Exposure2012==.37)
+    assert(active.target==p and #active.selected==2)
+    local _,resources=X.prepare('_benchmark_after_edit',args({phase='A'}));assert(resources.write and resources.global)
+    date.currentTime=oldTime;tasks.sleep=oldSleep
+end)
+test('after-edit benchmark restores exposure after a failure or cancellation mid-phase',function()
+    local date,tasks=imports.LrDate,imports.LrTasks;local oldTime,oldSleep=date.currentTime,tasks.sleep
+    local now=0;date.currentTime=function()return now end;tasks.sleep=function(s)now=now+s end
+    local p=active.target;p.settings.Exposure2012=-.5
+    function p:requestJpegThumbnail()error('SDK exploded')end
+    rejects(function()X.run('_benchmark_after_edit',args({phase='B',wait_seconds=30}),{check_cancel=function()end})end,'exposure restored=true')
+    assert(p.settings.Exposure2012==-.5)
+    local checks=0
+    rejects(function()X.run('_benchmark_after_edit',args({phase='A',wait_seconds=10}),{check_cancel=function()checks=checks+1;if checks>5 then error('CANCELLED: stop',0) end end})end,'CANCELLED')
+    assert(p.settings.Exposure2012==-.5)
+    -- Not busy afterwards: the guard is released after failures.
+    assert(X.run('_benchmark_after_edit',args({phase='A',wait_seconds=1}),{check_cancel=function()end}).restored)
+    date.currentTime=oldTime;tasks.sleep=oldSleep
+end)
+test('after-edit benchmark refuses without an active photo',function()
+    active.target=nil
+    rejects(function()X.run('_benchmark_after_edit',args({phase='A'}))end,'NO_SELECTION')
+    rejects(function()X.run('_benchmark_after_edit',args({phase='C'}))end)
+end)
+-- Built-in looks (Looks.lua / apply_look).
+local Looks=require 'Looks'
+local function lookAllowed(k)
+    return k:match('^ToneCurvePV2012') or k:match('^HueAdjustment') or k:match('^SaturationAdjustment') or k:match('^LuminanceAdjustment')
+        or k:match('^ColorGrade') or k:match('^SplitToning') or k:match('^GrayMixer') or k:match('^Grain') or k:match('^PostCropVignette')
+        or k=='ParametricShadows' or k=='ParametricDarks' or k=='ParametricLights' or k=='ParametricHighlights'
+        or ({ShadowTint=1,RedHue=1,RedSaturation=1,GreenHue=1,GreenSaturation=1,BlueHue=1,BlueSaturation=1,Vibrance=1,Saturation=1,
+            Texture=1,Clarity2012=1,Dehaze=1,ConvertToGrayscale=1})[k]~=nil
+end
+local LOOK_FORBIDDEN={'Exposure2012','Temperature','Tint','WhiteBalance','Contrast2012','Highlights2012','Shadows2012','Whites2012','Blacks2012'}
+test('every built-in look is valid, typed, in range, restrained and smooth',function()
+    local schema=J.decode(read(root..'/plugin/LightroomMCP.lrplugin/develop.json')).properties
+    local tools=J.decode(read(root..'/plugin/LightroomMCP.lrplugin/tools.json'));local enum
+    for _,t in ipairs(tools) do if t.name=='apply_look' then enum=t.inputSchema.properties.look.enum end end
+    assert(#Looks.LOOKS>=10 and #enum==#Looks.LOOKS,'tools.json enum must match Looks.lua')
+    local ids={}
+    for i,look in ipairs(Looks.LOOKS) do
+        assert(enum[i]==look.id and look.id:match('^[a-z][a-z0-9%-]*$') and not ids[look.id],look.id);ids[look.id]=true
+        local _,words=look.description:gsub('%S+','');assert(words>=3 and words<=6,look.id..' description length')
+        for k,v in pairs(look.settings) do
+            assert(lookAllowed(k),look.id..' uses forbidden key '..k)
+            for _,f in ipairs(LOOK_FORBIDDEN) do assert(k~=f,look.id..' sets '..k) end
+            local s=assert(schema[k],look.id..' uses untyped key '..k)
+            if k:match('^ToneCurvePV2012') then
+                assert(#v>=4 and #v%2==0 and v[1]==0 and v[#v-1]==255,look.id..' curve endpoints')
+                for j=1,#v do assert(v[j]%1==0 and v[j]>=0 and v[j]<=255) end
+                for j=3,#v,2 do assert(v[j]>v[j-2] and v[j+1]>=v[j-1],look.id..' curve must be monotonic') end
+            elseif s.type=='boolean' then assert(type(v)=='boolean')
+            else assert(type(v)=='number' and v>=s.minimum and v<=s.maximum,look.id..' '..k..' out of range') end
+            if k:match('^SaturationAdjustment') then assert(math.abs(v)<=35,look.id..' '..k) end
+            if k:match('Sat') and (k:match('^ColorGrade') or k:match('^SplitToning')) then assert(v<=25,look.id..' '..k) end
+            if k=='HueAdjustmentOrange' or k=='HueAdjustmentRed' then assert(math.abs(v)<=8,look.id..' skin hue') end
+            if k=='Texture' or k=='Clarity2012' or k=='Dehaze' then assert(math.abs(v)<=15,look.id..' '..k) end
+            if not look.settings.ConvertToGrayscale then
+                assert(not (k=='Clarity2012' and v>0),look.id..' colour looks never add Clarity')
+                assert(not k:match('^PostCropVignette'),look.id..' colour looks carry no vignette')
+            end
+            if k:match('^Parametric') then assert(math.abs(v)<=20,look.id..' '..k) end
+        end
+        for _,amount in ipairs({0,50,100,150}) do
+            local out=Looks.settings(look.id,amount)
+            for k,v in pairs(out) do
+                local s=schema[k]
+                if type(v)=='number' then assert(v>=s.minimum and v<=s.maximum and v%1==0,look.id..' '..k..' at '..amount) end
+                if k:match('^ToneCurvePV2012') then for j=3,#v,2 do assert(v[j+1]>=v[j-1] and v[j+1]<=255 and v[j+1]>=0) end end
+            end
+            local ok,e=pcall(require('Validate').curves,out);assert(ok,e)
+        end
+    end
+end)
+test('look amount interpolates from neutral, clamps and treats hues and curves correctly',function()
+    local full=Looks.settings('film-muted',100);local half=Looks.settings('film-muted',50)
+    local zero=Looks.settings('film-muted',0);local over=Looks.settings('film-muted',150)
+    assert(full.SaturationAdjustmentGreen==-15 and half.SaturationAdjustmentGreen==-8 and over.SaturationAdjustmentGreen==-23 and zero.SaturationAdjustmentGreen==0)
+    assert(full.SplitToningShadowHue==228 and half.SplitToningShadowHue==228 and zero.SplitToningShadowHue==0,'hues are shape keys')
+    assert(half.SplitToningHighlightSaturation==6 and zero.ColorGradeBlending==50 and half.ColorGradeBlending==60)
+    assert(zero.GrainAmount==0 and zero.GrainSize==25 and half.GrainAmount==13)
+    assert(half.ParametricDarks==-5 and zero.ParametricDarks==0 and over.ParametricDarks==-15,'parametric regions scale from 0')
+    assert(U.equal(full.ToneCurvePV2012,J.array({0,12,64,66,128,128,192,190,255,238})))
+    assert(U.equal(half.ToneCurvePV2012,J.array({0,6,64,65,128,128,192,191,255,247})))
+    assert(U.equal(over.ToneCurvePV2012,J.array({0,18,64,67,128,128,192,189,255,230})))
+    assert(U.equal(zero.ToneCurvePV2012,J.array({0,0,255,255})))
+    local m=Looks.settings('soft-pastel',150);assert(m.ToneCurvePV2012[2]==24)
+    -- Clamping: a strength key pushed past its range by 150% stays in range.
+    local saved=Looks.BY_ID['clean-soft'].settings.Vibrance;Looks.BY_ID['clean-soft'].settings.Vibrance=90
+    local ok,c=pcall(Looks.settings,'clean-soft',150);Looks.BY_ID['clean-soft'].settings.Vibrance=saved;assert(ok and c.Vibrance==100,tostring(c))
+    local bw0=Looks.settings('graphic-bw',0);assert(bw0.ConvertToGrayscale==false and bw0.GrayMixerBlue==0)
+    assert(Looks.settings('graphic-bw',1).ConvertToGrayscale==true)
+    rejects(function()Looks.settings('nope',100)end,'UNKNOWN_LOOK')
+end)
+test('apply_look preserves exposure, white balance and basic tone and names the history step',function()
+    editPrefs={}
+    local p=active.photosById[1]
+    for k,v in pairs({Exposure2012=.7,Temperature=6100,Tint=9,Contrast2012=12,Highlights2012=-40,Shadows2012=35,Whites2012=8,Blacks2012=-6,CropLeft=.1,Sharpness=60}) do p.settings[k]=v end
+    local before=U.clone(p.settings)
+    local r=call('apply_look',{photo_id=ref(1),look='cool-cinematic',detail=true})
+    assert(r.updated==1 and r.state=='completed' and outcome(r,ref(1)).status=='applied',J.encode(r))
+    for _,k in ipairs({'Exposure2012','Temperature','Tint','Contrast2012','Highlights2012','Shadows2012','Whites2012','Blacks2012','CropLeft','Sharpness'}) do assert(p.settings[k]==before[k],k) end
+    assert(p.settings.SplitToningShadowHue==225 and p.settings.SaturationAdjustmentGreen==-20)
+    assert(p.history[#p.history]=='Lightroom MCP: look Cool Cinematic 100%' and r.history_name==p.history[#p.history])
+    r=call('apply_look',{photo_id=ref(1),look='cool-cinematic',amount=0})
+    assert(p.settings.SplitToningShadowSaturation==0 and p.settings.SaturationAdjustmentGreen==0 and p.settings.Exposure2012==.7)
+    assert(U.equal(p.settings.ToneCurvePV2012,J.array({0,0,255,255})) and p.history[#p.history]=='Lightroom MCP: look Cool Cinematic 0%')
+    rejects(function()call('apply_look',{photo_id=ref(1),look='cool-cinematic',amount=151})end,'INVALID_ARGUMENT')
+    rejects(function()call('apply_look',{photo_id=ref(1),photo_ids={ref(1)},look='cool-cinematic'})end,'INVALID_ARGUMENT')
+    rejects(function()call('apply_look',{photo_id=ref(1),look='vintage'})end,'INVALID_ARGUMENT')
+end)
+test('apply_look batches with snapshots, preconditions and partial outcomes',function()
+    local a=args({photo_ids=J.array({ref(1),ref(3)}),look='graphic-bw',amount=50,snapshot=true,expected_settings={Exposure2012=0}})
+    local _,locks=X.prepare('apply_look',a);assert(locks.write and not locks.global and locks.keys[ref(1)] and locks.keys[ref(3)])
+    active.photosById[3].settings.Exposure2012=1
+    rejects(function()X.run('apply_look',a)end,'STALE_EDIT')
+    assert(active.photosById[1].settings.ConvertToGrayscale==nil and #active.photosById[1].snapshots==0,'no write before preflight passes')
+    a.allow_partial=true;a.detail=true
+    local r=X.run('apply_look',a)
+    assert(r.updated==1 and r.state=='partial' and outcome(r,ref(1)).status=='applied' and outcome(r,ref(3)).status=='conflict',J.encode(r))
+    local p=active.photosById[1]
+    assert(p.settings.ConvertToGrayscale==true and p.settings.GrayMixerBlue==-8 and #p.snapshots==1 and r.snapshots[ref(1)])
+    assert(outcome(r,ref(1)).changed.GrayMixerOrange==13 and active.photosById[3].settings.ConvertToGrayscale==nil)
+    assert(r.look.id=='graphic-bw' and r.look.amount==50 and p.history[#p.history]=='Lightroom MCP: look Graphic Black and White 50%')
+end)
+-- Displayed-space mask geometry: orientation, crop and crop angle.
+local function near(a,b,tol)return math.abs(a-b)<(tol or 1e-5) end
+local function lastMask(p)local gs=p.settings.MaskGroupBasedCorrections;return gs[#gs].CorrectionMasks[1] end
+test('displayed linear gradient from the top lands on the correct native edge for all eight orientations',function()
+    local edge={AB='top',BA='top',CD='bottom',DC='bottom',AD='left',DA='left',CB='right',BC='right'}
+    local exif={'AB','BA','CD','DC','AD','DA','CB','BC'}
+    for i,o in ipairs(exif) do for _,form in ipairs({o,i}) do
+        reset();local p=active.photosById[1];p.raw.orientation=form
+        local g={center_x=.3,center_y=.1,angle=0,feather=.2}
+        local r=call('create_mask',{photo_id=ref(),mask_type='linear',geometry=g})
+        local m=lastMask(p);local cx,cy=(m.FullX+m.ZeroX)/2,(m.FullY+m.ZeroY)/2
+        local e=edge[o]
+        if e=='top' then assert(m.FullY<m.ZeroY and near(cy,.1),o)
+        elseif e=='bottom' then assert(m.FullY>m.ZeroY and near(cy,.9),o)
+        elseif e=='left' then assert(m.FullX<m.ZeroX and near(cx,.1),o)
+        else assert(m.FullX>m.ZeroX and near(cx,.9),o) end
+        g.type='linear';geometryNear(r.geometry,g)
+        local read=call('get_mask_settings',{photo_id=ref(),mask_id=r.mask_id})
+        geometryNear(read.geometry,g);assert(read.space=='displayed' and not read.geometry_approximate)
+        local listed=call('list_masks',{photo_id=ref()}).masks;geometryNear(listed[1].geometry,g)
+        local moved={type='linear',center_x=.6,center_y=.7,angle=90,feather=.3}
+        local w=call('set_mask_geometry',{photo_id=ref(),mask_id=r.mask_id,geometry=moved,expected_geometry=read.geometry})
+        geometryNear(w.geometry,moved)
+        m=lastMask(p);local dx,dy=(m.ZeroX-m.FullX)*4000,(m.ZeroY-m.FullY)*3000
+        -- 90 = strongest at the displayed right edge.
+        local right={AB={1,0},BA={-1,0},CD={-1,0},DC={1,0},AD={0,1},DA={0,-1},CB={0,-1},BC={0,1}}
+        local v=right[o];assert(dx*v[1]+dy*v[2]<0 and near(math.abs(dx*v[2]-dy*v[1]),0,1e-6),o)
+    end end
+end)
+test('displayed geometry accounts for crop and rotated crop',function()
+    local p=active.photosById[1];p.settings.CropLeft=.2;p.settings.CropRight=.8;p.settings.CropTop=.1;p.settings.CropBottom=.9
+    local g={type='linear',center_x=.5,center_y=0,angle=0,feather=.25}
+    local r=call('create_mask',{photo_id=ref(),mask_type='linear',geometry=g})
+    local m=lastMask(p);assert(near((m.FullY+m.ZeroY)/2,.1) and near((m.FullX+m.ZeroX)/2,.5) and m.FullY<m.ZeroY)
+    assert(near((m.ZeroY-m.FullY)*3000,.25*.8*3000))
+    geometryNear(call('get_mask_settings',{photo_id=ref(),mask_id=r.mask_id}).geometry,g)
+    reset();p=active.photosById[1]
+    -- Rotated crop: corners are native and the rectangle turns by CropAngle about its center.
+    local th=math.rad(10);local cw,ch=2000,1500;local cx,cy=2000,1500
+    local function corner(sx,sy)return cx+sx*cw/2*math.cos(th)-sy*ch/2*math.sin(th),cy+sx*cw/2*math.sin(th)+sy*ch/2*math.cos(th)end
+    local lx,ty=corner(-1,-1);local rx,by=corner(1,1)
+    p.settings.CropLeft=lx/4000;p.settings.CropTop=ty/3000;p.settings.CropRight=rx/4000;p.settings.CropBottom=by/3000;p.settings.CropAngle=10
+    g={type='linear',center_x=.5,center_y=.5,angle=0,feather=.2}
+    r=call('create_mask',{photo_id=ref(),mask_type='linear',geometry=g})
+    m=lastMask(p);assert(near((m.FullX+m.ZeroX)/2,.5) and near((m.FullY+m.ZeroY)/2,.5))
+    local native=call('get_mask_settings',{photo_id=ref(),mask_id=r.mask_id,space='native'}).geometry
+    assert(near(native.angle,100,1e-4) and near(native.feather,.2*ch/3000),J.encode(native))
+    geometryNear(call('get_mask_settings',{photo_id=ref(),mask_id=r.mask_id}).geometry,g)
+    local top=call('create_mask',{photo_id=ref(),mask_type='radial',geometry={center_x=.5,center_y=0,width=.2,height=.1,angle=0,feather=50}})
+    geometryNear(top.geometry,{type='radial',center_x=.5,center_y=0,width=.2,height=.1,angle=0,feather=50})
+    local tx,tyy=corner(0,-1);local cm=lastMask(p);assert(near((cm.Left+cm.Right)/2,tx/4000) and near((cm.Top+cm.Bottom)/2,tyy/3000))
+end)
+test('round displayed radial masks stay round on 3:2 photos and type may be omitted',function()
+    for _,o in ipairs({'AB','DA'}) do
+        reset();local p=active.photosById[1];p.raw.width=4500;p.raw.orientation=o
+        local wide=o=='AB';local g={center_x=.5,center_y=.5,width=wide and .4 or .6,height=wide and .6 or .4,angle=0,feather=50}
+        local r=call('create_mask',{photo_id=ref(),mask_type='radial',geometry=g})
+        local n=call('get_mask_settings',{photo_id=ref(),mask_id=r.mask_id,space='native'}).geometry
+        assert(near(n.width*4500,n.height*3000,1e-3),J.encode(n))
+        g.type='radial';geometryNear(r.geometry,g)
+    end
+    rejects(function()call('create_mask',{photo_id=ref(),mask_type='linear',geometry={center_x=.5,center_y=.5,width=.2,height=.2,angle=0,feather=10}})end,'INVALID_ARGUMENT')
+    rejects(function()call('create_mask',{photo_id=ref(),mask_type='linear',geometry={type='radial',center_x=.5,center_y=.5,width=.2,height=.2,angle=0,feather=10}})end,'INVALID_ARGUMENT')
+end)
+test('perspective transforms mark displayed geometry approximate',function()
+    local p=active.photosById[1];p.settings.PerspectiveUpright=1
+    local r=call('create_mask',{photo_id=ref(),mask_type='linear',geometry={center_x=.5,center_y=.2,angle=0,feather=.2}})
+    assert(r.geometry_approximate==true and call('list_masks',{photo_id=ref()}).geometry_approximate==true)
+end)
+test('AI components combine into an existing mask',function()
+    local saved=controller.getAllMasks;local extra={}
+    controller.getAllMasks=function()local rows=saved();for _,row in ipairs(rows)do for _,t in ipairs(extra[row.ID] or {})do row.Tools[#row.Tools+1]=t end end;return rows end
+    controller.intersectWithCurrentMask=function(kind,sub)assert(kind=='aiSelection');local id=selectedMask;extra[id]=extra[id] or {};extra[id][#extra[id]+1]={ID='x',Type=kind,Subtype=sub}end
+    local ok,e=pcall(function()
+        local base=call('create_mask',{photo_id=ref(),mask_type='subject'})
+        local r=call('create_mask',{photo_id=ref(),mask_type='sky',mask_id=base.mask_id,operation='intersect'})
+        assert(r.mask_id==base.mask_id and #r.mask.tools==2 and r.operation=='intersect' and #call('list_masks',{photo_id=ref()}).masks==1)
+        rejects(function()call('create_mask',{photo_id=ref(),mask_type='sky',mask_id=base.mask_id,operation='add'})end,'UNSUPPORTED_FEATURE')
+        rejects(function()call('create_mask',{photo_id=ref(),mask_type='sky',operation='add'})end,'INVALID_ARGUMENT')
+        rejects(function()call('create_mask',{photo_id=ref(),mask_type='radial',mask_id=base.mask_id,operation='add',geometry=radialGeometry()})end,'INVALID_ARGUMENT')
+    end)
+    controller.getAllMasks=saved;controller.intersectWithCurrentMask=nil
+    assert(ok,e)
 end)
 print(string.format('\nLua SDK-model tests: %d passed',passed))
 

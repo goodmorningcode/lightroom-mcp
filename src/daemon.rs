@@ -112,6 +112,7 @@ impl App {
             "capture_edit_baseline" => crate::comparison::capture(&self.jobs, args).await,
             "compare_photo_edit" => crate::comparison::compare(&self.jobs, args).await,
             "accept_edit_comparison" => crate::comparison::accept(&self.jobs.paths, args),
+            "analyze_photos" => crate::analysis::analyze(&self.jobs, args).await,
             "create_contact_sheet" => crate::contact_sheet::create(&self.jobs, args).await,
             "get_photo_preview" => crate::preview_cache::preview(&self.jobs, args).await,
             "apply_photo_decisions" => self.jobs.photo_decisions(args).await,
@@ -187,13 +188,34 @@ impl App {
     async fn dispatch(&self, method: &str, p: Value) -> Result<Value> {
         match method {
             "tool" => {
-                self.tool(
-                    text(&p, "name")?,
-                    p.get("arguments").cloned().unwrap_or(json!({})),
-                )
-                .await
+                let mut result = self
+                    .tool(
+                        text(&p, "name")?,
+                        p.get("arguments").cloned().unwrap_or(json!({})),
+                    )
+                    .await?;
+                crate::prune(&mut result);
+                Ok(result)
             }
             "retry" => Ok(self.jobs.store.requeue(text(&p, "job_id")?).await?.public()),
+            // Local CLI diagnostic only; not a tool, so MCP and `call` cannot reach it.
+            "bench_after_edit" => {
+                crate::preview_cache::after_edit(&self.jobs, text(&p, "phase")?).await
+            }
+            "bench_previews" => {
+                let limit = p["limit"].as_u64().unwrap_or(8);
+                let edges = match p.get("edges") {
+                    Some(v) => serde_json::from_value::<Vec<u64>>(v.clone())?,
+                    None => vec![256, 512, 1024, 2048],
+                };
+                ensure!(
+                    (1..=50).contains(&limit)
+                        && (1..=8).contains(&edges.len())
+                        && edges.iter().all(|e| (64..=4096).contains(e)),
+                    "INVALID_ARGUMENT: limit must be 1..50 and edges 1..8 values of 64..4096"
+                );
+                crate::preview_cache::benchmark(&self.jobs, limit, edges).await
+            }
             "receipt" => self.jobs.bridge.operation(text(&p, "operation_id")?),
             "doctor" => Ok(
                 json!({"version":env!("CARGO_PKG_VERSION"),"pid":std::process::id(),"state_directory":self.jobs.paths.root,"allowed_roots":self.jobs.config.allowed_roots,"pending_operations":count(&self.jobs.paths,"requests"),"running_operations":count(&self.jobs.paths,"running"),"plugin_version":self.jobs.bridge.plugin_version(),"plugin_update_required":self.jobs.bridge.version_problem(),"transport":"private-file-mailbox"}),
@@ -562,15 +584,24 @@ async fn serve(paths: &Paths, app: App) -> Result<()> {
     let slots = Arc::new(Semaphore::new(32));
     let mut exit = app.life.exit.subscribe();
     tracing::info!("Companion ready; ACL-protected Windows local mailbox");
+    // Poll fast right after traffic (follow-up calls), back off to 50 ms when idle.
+    let started = tokio::time::Instant::now();
+    let mut last_seen = started
+        .checked_sub(Duration::from_secs(60))
+        .unwrap_or(started);
     loop {
+        let delay = crate::bridge::receipt_poll(last_seen.elapsed(), Duration::from_millis(50));
         tokio::select! {
             _=tokio::signal::ctrl_c()=>break,
             _=exit.wait_for(|done|*done)=>break,
-            _=tokio::time::sleep(Duration::from_millis(50))=>{}
+            _=tokio::time::sleep(delay)=>{}
         }
         let mut entries = std::fs::read_dir(paths.spool("rpc-requests"))?
             .filter_map(|e| e.ok())
             .collect::<Vec<_>>();
+        if !entries.is_empty() {
+            last_seen = tokio::time::Instant::now();
+        }
         entries.sort_by_key(|e| e.file_name());
         for entry in entries.into_iter().take(32) {
             let path = entry.path();

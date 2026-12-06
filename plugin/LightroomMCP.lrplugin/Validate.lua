@@ -66,5 +66,10 @@ function V.edit(current,settings)
     local m=settings.ParametricMidtoneSplit or current.ParametricMidtoneSplit or 50
     local z=settings.ParametricHighlightSplit or current.ParametricHighlightSplit or 75
     U.check(a<m and m<z,'INVALID_TONE_SPLITS','Parametric split points must increase')
+    for _,color in ipairs({'Purple','Green'}) do
+        local lo=settings['Defringe'..color..'HueLo'] or current['Defringe'..color..'HueLo']
+        local hi=settings['Defringe'..color..'HueHi'] or current['Defringe'..color..'HueHi']
+        U.check(not lo or not hi or lo<hi,'INVALID_DEFRINGE','Defringe'..color..'HueLo must be below Defringe'..color..'HueHi')
+    end
 end
 return V

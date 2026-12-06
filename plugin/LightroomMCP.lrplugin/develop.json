@@ -1,358 +1,675 @@
 {
   "type": "object",
   "properties": {
+    "AutoLateralCA": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1,
+      "neutral": 0
+    },
     "Blacks2012": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
+    },
+    "BlueHue": {
+      "type": "number",
+      "minimum": -100,
+      "maximum": 100,
+      "neutral": 0
+    },
+    "BlueSaturation": {
+      "type": "number",
+      "minimum": -100,
+      "maximum": 100,
+      "neutral": 0
     },
     "Clarity2012": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
+    },
+    "ColorGradeBlending": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100,
+      "neutral": 50
+    },
+    "ColorGradeGlobalHue": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 360,
+      "neutral": 0
+    },
+    "ColorGradeGlobalLum": {
+      "type": "number",
+      "minimum": -100,
+      "maximum": 100,
+      "neutral": 0
+    },
+    "ColorGradeGlobalSat": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100,
+      "neutral": 0
+    },
+    "ColorGradeHighlightLum": {
+      "type": "number",
+      "minimum": -100,
+      "maximum": 100,
+      "neutral": 0
+    },
+    "ColorGradeMidtoneHue": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 360,
+      "neutral": 0
+    },
+    "ColorGradeMidtoneLum": {
+      "type": "number",
+      "minimum": -100,
+      "maximum": 100,
+      "neutral": 0
+    },
+    "ColorGradeMidtoneSat": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100,
+      "neutral": 0
+    },
+    "ColorGradeShadowLum": {
+      "type": "number",
+      "minimum": -100,
+      "maximum": 100,
+      "neutral": 0
     },
     "ColorNoiseReduction": {
       "type": "number",
       "minimum": 0,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 25
     },
     "ColorNoiseReductionDetail": {
       "type": "number",
       "minimum": 0,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 50
     },
     "ColorNoiseReductionSmoothness": {
       "type": "number",
       "minimum": 0,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 50
     },
     "Contrast2012": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "ConvertToGrayscale": {
-      "type": "boolean"
+      "type": "boolean",
+      "neutral": false
     },
     "CropAngle": {
       "type": "number",
       "minimum": -45,
-      "maximum": 45
+      "maximum": 45,
+      "neutral": 0
     },
     "CropBottom": {
       "type": "number",
       "minimum": 0,
-      "maximum": 1
+      "maximum": 1,
+      "neutral": 1
     },
     "CropLeft": {
       "type": "number",
       "minimum": 0,
-      "maximum": 1
+      "maximum": 1,
+      "neutral": 0
     },
     "CropRight": {
       "type": "number",
       "minimum": 0,
-      "maximum": 1
+      "maximum": 1,
+      "neutral": 1
     },
     "CropTop": {
       "type": "number",
       "minimum": 0,
-      "maximum": 1
+      "maximum": 1,
+      "neutral": 0
+    },
+    "DefringeGreenAmount": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 20,
+      "neutral": 0
+    },
+    "DefringeGreenHueHi": {
+      "type": "number",
+      "minimum": 50,
+      "maximum": 100,
+      "neutral": 60
+    },
+    "DefringeGreenHueLo": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 50,
+      "neutral": 40
+    },
+    "DefringePurpleAmount": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 20,
+      "neutral": 0
+    },
+    "DefringePurpleHueHi": {
+      "type": "number",
+      "minimum": 40,
+      "maximum": 100,
+      "neutral": 70
+    },
+    "DefringePurpleHueLo": {
+      "type": "number",
+      "minimum": 30,
+      "maximum": 60,
+      "neutral": 30
     },
     "Dehaze": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "Exposure2012": {
       "type": "number",
       "minimum": -5,
-      "maximum": 5
+      "maximum": 5,
+      "neutral": 0
     },
     "GrainAmount": {
       "type": "number",
       "minimum": 0,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "GrainFrequency": {
       "type": "number",
       "minimum": 0,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 50
     },
     "GrainSize": {
       "type": "number",
       "minimum": 0,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 25
+    },
+    "GrayMixerAqua": {
+      "type": "number",
+      "minimum": -100,
+      "maximum": 100,
+      "neutral": 0
+    },
+    "GrayMixerBlue": {
+      "type": "number",
+      "minimum": -100,
+      "maximum": 100,
+      "neutral": 0
+    },
+    "GrayMixerGreen": {
+      "type": "number",
+      "minimum": -100,
+      "maximum": 100,
+      "neutral": 0
+    },
+    "GrayMixerMagenta": {
+      "type": "number",
+      "minimum": -100,
+      "maximum": 100,
+      "neutral": 0
+    },
+    "GrayMixerOrange": {
+      "type": "number",
+      "minimum": -100,
+      "maximum": 100,
+      "neutral": 0
+    },
+    "GrayMixerPurple": {
+      "type": "number",
+      "minimum": -100,
+      "maximum": 100,
+      "neutral": 0
+    },
+    "GrayMixerRed": {
+      "type": "number",
+      "minimum": -100,
+      "maximum": 100,
+      "neutral": 0
+    },
+    "GrayMixerYellow": {
+      "type": "number",
+      "minimum": -100,
+      "maximum": 100,
+      "neutral": 0
+    },
+    "GreenHue": {
+      "type": "number",
+      "minimum": -100,
+      "maximum": 100,
+      "neutral": 0
+    },
+    "GreenSaturation": {
+      "type": "number",
+      "minimum": -100,
+      "maximum": 100,
+      "neutral": 0
     },
     "Highlights2012": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "HueAdjustmentAqua": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "HueAdjustmentBlue": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "HueAdjustmentGreen": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "HueAdjustmentMagenta": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "HueAdjustmentOrange": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "HueAdjustmentPurple": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "HueAdjustmentRed": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "HueAdjustmentYellow": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "LensManualDistortionAmount": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
+    },
+    "LensProfileDistortionScale": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 200,
+      "neutral": 100
     },
     "LensProfileEnable": {
       "type": "integer",
       "minimum": 0,
-      "maximum": 1
+      "maximum": 1,
+      "neutral": 0
+    },
+    "LensProfileVignettingScale": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 200,
+      "neutral": 100
     },
     "LuminanceAdjustmentAqua": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "LuminanceAdjustmentBlue": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "LuminanceAdjustmentGreen": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "LuminanceAdjustmentMagenta": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "LuminanceAdjustmentOrange": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "LuminanceAdjustmentPurple": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "LuminanceAdjustmentRed": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "LuminanceAdjustmentYellow": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "LuminanceNoiseReductionContrast": {
       "type": "number",
       "minimum": 0,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "LuminanceNoiseReductionDetail": {
       "type": "number",
       "minimum": 0,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 50
     },
     "LuminanceSmoothing": {
       "type": "number",
       "minimum": 0,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "ParametricDarks": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "ParametricHighlightSplit": {
       "type": "number",
       "minimum": 0,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 75
     },
     "ParametricHighlights": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "ParametricLights": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "ParametricMidtoneSplit": {
       "type": "number",
       "minimum": 0,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 50
     },
     "ParametricShadowSplit": {
       "type": "number",
       "minimum": 0,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 25
     },
     "ParametricShadows": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "PerspectiveAspect": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "PerspectiveHorizontal": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "PerspectiveRotate": {
       "type": "number",
       "minimum": -10,
-      "maximum": 10
+      "maximum": 10,
+      "neutral": 0
     },
     "PerspectiveScale": {
       "type": "number",
       "minimum": 50,
-      "maximum": 150
+      "maximum": 150,
+      "neutral": 100
     },
     "PerspectiveUpright": {
       "type": "integer",
       "minimum": 0,
-      "maximum": 6
+      "maximum": 6,
+      "neutral": 0
     },
     "PerspectiveVertical": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
+    },
+    "PerspectiveX": {
+      "type": "number",
+      "minimum": -100,
+      "maximum": 100,
+      "neutral": 0
+    },
+    "PerspectiveY": {
+      "type": "number",
+      "minimum": -100,
+      "maximum": 100,
+      "neutral": 0
     },
     "PostCropVignetteAmount": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "PostCropVignetteFeather": {
       "type": "number",
       "minimum": 0,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 50
+    },
+    "PostCropVignetteHighlightContrast": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100,
+      "neutral": 0
     },
     "PostCropVignetteMidpoint": {
       "type": "number",
       "minimum": 0,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 50
     },
     "PostCropVignetteRoundness": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "PostCropVignetteStyle": {
       "type": "integer",
       "minimum": 1,
-      "maximum": 3
+      "maximum": 3,
+      "neutral": 1
+    },
+    "RedHue": {
+      "type": "number",
+      "minimum": -100,
+      "maximum": 100,
+      "neutral": 0
+    },
+    "RedSaturation": {
+      "type": "number",
+      "minimum": -100,
+      "maximum": 100,
+      "neutral": 0
     },
     "Saturation": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "SaturationAdjustmentAqua": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "SaturationAdjustmentBlue": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "SaturationAdjustmentGreen": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "SaturationAdjustmentMagenta": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "SaturationAdjustmentOrange": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "SaturationAdjustmentPurple": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "SaturationAdjustmentRed": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "SaturationAdjustmentYellow": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
+    },
+    "ShadowTint": {
+      "type": "number",
+      "minimum": -100,
+      "maximum": 100,
+      "neutral": 0
     },
     "Shadows2012": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "SharpenDetail": {
       "type": "number",
       "minimum": 0,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 25
     },
     "SharpenEdgeMasking": {
       "type": "number",
       "minimum": 0,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "SharpenRadius": {
       "type": "number",
       "minimum": 0.5,
-      "maximum": 3
+      "maximum": 3,
+      "neutral": 1
     },
     "Sharpness": {
       "type": "number",
       "minimum": 0,
-      "maximum": 150
+      "maximum": 150,
+      "neutral": 40
+    },
+    "SplitToningBalance": {
+      "type": "number",
+      "minimum": -100,
+      "maximum": 100,
+      "neutral": 0
+    },
+    "SplitToningHighlightHue": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 360,
+      "neutral": 0
+    },
+    "SplitToningHighlightSaturation": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100,
+      "neutral": 0
+    },
+    "SplitToningShadowHue": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 360,
+      "neutral": 0
+    },
+    "SplitToningShadowSaturation": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100,
+      "neutral": 0
     },
     "Temperature": {
       "anyOf": [
@@ -372,7 +689,8 @@
     "Texture": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     },
     "Tint": {
       "type": "number",
@@ -382,7 +700,8 @@
     "ToneCurveName2012": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 128
+      "maxLength": 128,
+      "neutral": "Linear"
     },
     "ToneCurvePV2012": {
       "type": "array",
@@ -393,7 +712,13 @@
       },
       "minItems": 4,
       "maxItems": 64,
-      "uniqueItems": false
+      "uniqueItems": false,
+      "neutral": [
+        0,
+        0,
+        255,
+        255
+      ]
     },
     "ToneCurvePV2012Blue": {
       "type": "array",
@@ -404,7 +729,13 @@
       },
       "minItems": 4,
       "maxItems": 64,
-      "uniqueItems": false
+      "uniqueItems": false,
+      "neutral": [
+        0,
+        0,
+        255,
+        255
+      ]
     },
     "ToneCurvePV2012Green": {
       "type": "array",
@@ -415,7 +746,13 @@
       },
       "minItems": 4,
       "maxItems": 64,
-      "uniqueItems": false
+      "uniqueItems": false,
+      "neutral": [
+        0,
+        0,
+        255,
+        255
+      ]
     },
     "ToneCurvePV2012Red": {
       "type": "array",
@@ -426,22 +763,43 @@
       },
       "minItems": 4,
       "maxItems": 64,
-      "uniqueItems": false
+      "uniqueItems": false,
+      "neutral": [
+        0,
+        0,
+        255,
+        255
+      ]
     },
     "Vibrance": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
+    },
+    "VignetteAmount": {
+      "type": "number",
+      "minimum": -100,
+      "maximum": 100,
+      "neutral": 0
+    },
+    "VignetteMidpoint": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100,
+      "neutral": 50
     },
     "WhiteBalance": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 128
+      "maxLength": 128,
+      "neutral": "As Shot"
     },
     "Whites2012": {
       "type": "number",
       "minimum": -100,
-      "maximum": 100
+      "maximum": 100,
+      "neutral": 0
     }
   },
   "required": [],

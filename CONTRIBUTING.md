@@ -44,6 +44,13 @@ claude mcp add lightroom-mcp-dev -- /full/path/to/target/release/lightroom-mcp s
 
 This installs the plugin from your build into Lightroom, replacing any plugin from a released version.
 
+## Benchmark previews
+
+Select a few photos in Lightroom's Library grid, then run `lightroom-mcp bench-previews` (options: `--limit 8`, `--edges 256,512,1024,2048`, `--json`).
+It times `requestJpegThumbnail` on its own (no cache race, one request at a time, up to 15 s each) and then the preview-cache read for the same photos and edges.
+It changes nothing in the catalog and is not an MCP tool. `sdk_ms` is the time to the first callback, `calls` counts callbacks within about a second of it, `sdk_over_2x` counts images whose long edge exceeds twice the request.
+`--after-edit` instead changes the active photo's Exposure2012 by 0.01 twice and restores it each time (four history steps, net zero) to time how long fresh pixels take after a Develop write, without (10 s) and with (30 s) one 512 px request.
+
 ## Changing tools
 
 Edit tool definitions in `scripts/generate_contracts.py`, then run:

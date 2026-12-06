@@ -17,7 +17,7 @@ pub struct Config {
     pub allowed_roots: Vec<PathBuf>,
 }
 fn default_poll() -> u64 {
-    100
+    50
 }
 #[derive(Clone)]
 pub struct Paths {
@@ -79,7 +79,7 @@ impl Paths {
             let default = self.root.join("exports");
             private_dir(&default)?;
             let cfg = Config {
-                poll_ms: 100,
+                poll_ms: default_poll(),
                 allowed_roots: vec![default],
             };
             atomic_json(&cfg_path, &cfg)?;
@@ -161,21 +161,39 @@ pub fn is_link(metadata: &fs::Metadata) -> bool {
 }
 /// Replace on the same filesystem without a delete-then-rename window.
 pub fn atomic_replace(from: &Path, to: &Path) -> Result<()> {
+    replace(from, to, true)
+}
+fn replace(from: &Path, to: &Path, durable: bool) -> Result<()> {
     #[cfg(windows)]
     {
-        crate::windows::atomic_replace(from, to)
+        crate::windows::replace(from, to, durable)
     }
     #[cfg(unix)]
     {
         fs::rename(from, to)?;
-        fs::File::open(to.parent().context("No parent")?)?.sync_all()?;
+        if durable {
+            fs::File::open(to.parent().context("No parent")?)?.sync_all()?;
+        }
         Ok(())
     }
 }
+/// Durable: survives power loss once this returns. Use for state that recovery reads.
 pub fn atomic_json(path: &Path, value: &impl Serialize) -> Result<()> {
     atomic_write(path, &serde_json::to_vec(value)?)
 }
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
+    write_file(path, bytes, true)
+}
+/// Atomic but not durable: readers never see a partial file, yet a power failure may
+/// lose it (no fsync of file or directory). Only for files whose loss is harmless or
+/// already handled, e.g. caches and requests not yet claimed by Lightroom.
+pub fn ephemeral_json(path: &Path, value: &impl Serialize) -> Result<()> {
+    ephemeral_write(path, &serde_json::to_vec(value)?)
+}
+pub fn ephemeral_write(path: &Path, bytes: &[u8]) -> Result<()> {
+    write_file(path, bytes, false)
+}
+fn write_file(path: &Path, bytes: &[u8], durable: bool) -> Result<()> {
     let parent = path.parent().context("Path has no parent")?;
     let tmp = parent.join(format!(".{}.tmp", uuid::Uuid::new_v4()));
     let result = (|| -> Result<()> {
@@ -185,9 +203,11 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
         options.mode(0o600);
         let mut f = options.open(&tmp)?;
         f.write_all(bytes)?;
-        f.sync_all()?;
+        if durable {
+            f.sync_all()?;
+        }
         drop(f); // Windows cannot replace an open file without appropriate sharing flags.
-        atomic_replace(&tmp, path)?;
+        replace(&tmp, path, durable)?;
         Ok(())
     })();
     if result.is_err() {

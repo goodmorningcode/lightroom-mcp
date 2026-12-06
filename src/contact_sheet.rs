@@ -1,6 +1,6 @@
 //! Bounded Lightroom previews, private artifacts, one composited MCP image.
 use crate::{
-    config::{self, atomic_json, check_mailbox_file, private_dir},
+    config::{self, check_mailbox_file, ephemeral_json, private_dir},
     jobs::Jobs,
     now,
 };
@@ -19,6 +19,8 @@ use std::{
     sync::{Arc, OnceLock},
 };
 const MAX_JPEG: u64 = 3_500_000;
+/// Sheet membership stays valid for a whole editing task.
+const LIFETIME: u64 = 3600;
 fn slots() -> &'static Arc<tokio::sync::Semaphore> {
     static S: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
     S.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(2)))
@@ -50,10 +52,10 @@ pub(crate) fn read_json(path: &Path, root: &Path) -> Result<Value> {
     );
     Ok(serde_json::from_slice(&std::fs::read(path)?)?)
 }
-struct PageArtifacts {
-    folder: PathBuf,
-    paths: crate::config::Paths,
-    operation: String,
+pub(crate) struct PageArtifacts {
+    pub(crate) folder: PathBuf,
+    pub(crate) paths: crate::config::Paths,
+    pub(crate) operation: String,
 }
 impl Drop for PageArtifacts {
     fn drop(&mut self) {
@@ -139,12 +141,14 @@ pub async fn create(jobs: &Jobs, args: Value) -> Result<Value> {
             }
         }
         let mut frozen = jobs.bridge.call("_sheet_members", input).await?;
-        frozen["expires_at"] = json!(now() + 300);
+        frozen["expires_at"] = json!(now() + LIFETIME);
+        frozen["page_size"] = json!(args["page_size"].as_u64().unwrap_or(24));
         ensure!(
             serde_json::to_vec(&frozen)?.len() <= crate::rpc::MAX_FRAME,
             "Sheet membership too large"
         );
-        atomic_json(&membership, &frozen)?;
+        // Expires in an hour and backs no write; if lost, the sheet is simply re-created.
+        ephemeral_json(&membership, &frozen)?;
         frozen
     };
     ensure!(
@@ -162,7 +166,11 @@ pub async fn create(jobs: &Jobs, args: Value) -> Result<Value> {
         !all.is_empty() && all.len() <= 10000,
         "Invalid membership count"
     );
-    let size = args["page_size"].as_u64().unwrap_or(24) as usize;
+    // Continuing a sheet keeps the page size it was created with.
+    let size = args["page_size"]
+        .as_u64()
+        .or(frozen["page_size"].as_u64())
+        .unwrap_or(24) as usize;
     let page = args["page"].as_u64().unwrap_or(0) as usize;
     ensure!((1..=36).contains(&size), "Invalid page size");
     let start = page.checked_mul(size).context("Page overflow")?;
@@ -182,6 +190,7 @@ pub async fn create(jobs: &Jobs, args: Value) -> Result<Value> {
         crate::preview_cache::race_call_id(jobs, &request_id, "_sheet_thumbnails", input, 90)
             .await?;
     let state_root = jobs.paths.root.clone();
+    let detail = args["detail"] == true;
     let settings = args;
     let mut result = tokio::task::spawn_blocking(move || {
         // Hold both the concurrency permit and cleanup guard until decoding finishes.
@@ -190,12 +199,65 @@ pub async fn create(jobs: &Jobs, args: Value) -> Result<Value> {
         compose(&state_root, &folder, &refs, thumbnails, &settings)
     })
     .await??;
+    public_cells(&mut result, detail);
     result["sheet_id"] = json!(sheet_id);
     result["page"] = json!(page);
     result["total_pages"] = json!(all.len().div_ceil(size));
     result["total_photos"] = json!(all.len());
     result["expires_at"] = frozen["expires_at"].clone();
     Ok(result)
+}
+/// Cells carry reference, filename and failures; freshness and a shared
+/// source are reported once for the sheet. detail=true keeps diagnostics.
+fn public_cells(result: &mut Value, detail: bool) {
+    result["freshness"] = json!("unverified");
+    if detail {
+        return;
+    }
+    let Some(cells) = result["cells"].as_array_mut() else {
+        return;
+    };
+    for cell in cells.iter_mut() {
+        crate::preview_cache::trim(cell, false);
+        if let Some(map) = cell.as_object_mut() {
+            for key in [
+                "number",
+                "rating",
+                "flag",
+                "width",
+                "height",
+                "facts",
+                "freshness",
+            ] {
+                map.remove(key);
+            }
+            if map.get("status") == Some(&json!("ok")) {
+                map.remove("status");
+            }
+        }
+    }
+    let sources = cells
+        .iter()
+        .filter_map(|c| c["source"].as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    let shared = (sources.len() == 1)
+        .then(|| sources.into_iter().next().map(str::to_owned))
+        .flatten();
+    if let Some(source) = shared {
+        for cell in cells.iter_mut() {
+            if let Some(map) = cell.as_object_mut() {
+                map.remove("source");
+            }
+        }
+        result["source"] = json!(source);
+    }
+    if let Some(map) = result.as_object_mut() {
+        map.remove("shared_color_profile_preserved");
+        map.remove("bytes");
+        if map.get("color_converted_cells") == Some(&json!(0)) {
+            map.remove("color_converted_cells");
+        }
+    }
 }
 fn read_preview(path: &Path, root: &Path) -> Result<(Vec<u8>, RgbImage, Option<Vec<u8>>)> {
     checked_file(path, root)?;
@@ -330,7 +392,7 @@ fn compose(
                 let (bytes, pixels, profile) = read_preview(&path, root)?;
                 if cell["source"] != "cache" {
                     // Cache resizing/encoding is best-effort background work.
-                    crate::thumbnail::save_async(root, cell, 512, bytes);
+                    crate::thumbnail::save_async(root, &args["catalog_id"], cell, 512, bytes);
                 }
                 let ratio = (cell_width as f64 / pixels.width() as f64)
                     .min(image_height as f64 / pixels.height() as f64);
@@ -448,6 +510,31 @@ mod tests {
         std::fs::write(path, bytes).unwrap();
     }
     #[test]
+    fn a_24_cell_sheet_result_stays_small_without_its_image() {
+        let cell = |n: usize| {
+            json!({"number":n,"photo_ref":format!("{}",4100+n),"filename":format!("DSC{:05}.ARW",n),
+                "rating":3,"flag":1,"status":"ok","source":"thumbnail","freshness":"unverified","width":512,"height":341,
+                "last_edit_time":781234567.25,"timings_ms":{"thumbnail":38,"decode":4},"bytes":48211,
+                "thumbnail_attempts":[{"requested_edge":512,"bytes":48211,"elapsed_ms":38}],"sdk_dimensions":{"width":512,"height":341}})
+        };
+        let mut result = json!({"width":2048,"height":1365,"bytes":402113,"cells":(1..=24).map(cell).collect::<Vec<_>>(),
+            "color_converted_cells":0,"shared_color_profile_preserved":true});
+        let before = serde_json::to_vec(&result).unwrap().len();
+        public_cells(&mut result, false);
+        result["sheet_id"] = json!("5d7c1f2a-8a52-4c62-9f3e-0b1d7d2e4a61");
+        for (k, v) in [("page", 0), ("total_pages", 2), ("total_photos", 48)] {
+            result[k] = json!(v);
+        }
+        result["expires_at"] = json!(1_796_000_000u64);
+        let after = serde_json::to_vec(&result).unwrap().len();
+        println!("24-cell contact sheet without image: before {before} B, after {after} B");
+        assert!(after < 1536, "{after}");
+        assert_eq!(
+            result["cells"][0],
+            json!({"photo_ref":"4101","filename":"DSC00001.ARW"})
+        );
+    }
+    #[test]
     fn shared_icc_is_preserved_without_conversion_and_mixed_icc_is_normalized() {
         let (_t, root) = fixture();
         let adobe = moxcms::ColorProfile::new_adobe_rgb().encode().unwrap();
@@ -517,7 +604,7 @@ mod tests {
         assert!(result["height"].as_u64().unwrap() <= 4096);
         let path = root.join("selection.json");
         let value = json!({"photo_refs":vec!["a".repeat(250);10000]});
-        atomic_json(&path, &value).unwrap();
+        config::atomic_json(&path, &value).unwrap();
         assert_eq!(read_json(&path, &root).unwrap(), value);
     }
     #[test]

@@ -1,30 +1,33 @@
 ---
 name: lightroom-edit
-description: Edit and color grade Lightroom Classic photographs with editorial judgment, from precise revisions to expressive looks and coherent stories. Use for "make these look good", "edit naturally", "make it more dramatic", "less orange", "keep the contrast but soften the texture" or "give these a film look", not ratings or culling alone.
+description: Edit and color grade Lightroom Classic photographs with editorial judgment, from precise revisions to expressive looks and coherent stories, for digital files and film scans. Use for "make these look good", "edit naturally", "make it more dramatic", "less orange", "keep the contrast but soften the texture", "edit these scans" or "give these a film look", not ratings or culling alone.
 ---
 
-# Edit photos with editorial judgment
+# Edit photos in Lightroom Classic
 
-Deliver one considered result from the brief, preferences, approved references and existing work. Let subject, light and atmosphere guide open requests; choose a treatment rather than a style questionnaire. Faithful, neutral and expressive are different valid intentions. Preserve intentional character; professional editing need not be restrained.
+Work as a photo editor: deliver one considered result that follows the request, the person's preferences and the edits already on the photos. For an open request, decide the treatment from the subject and the light instead of asking about style. Faithful and expressive are both valid; carry out an explicit style request at full strength. Leaving a photo that already works unchanged is a valid result.
 
-## Observe → decide → edit → assess → finish
+## Choose the method
 
-1. **Resolve once.** Reuse catalog/preferences and exact references. Otherwise use `lightroom_status`, `target_photo_ref` for “this”, or explicit selection for “these”; page with `query_id` and freeze membership. No target is not filmstrip permission. For visual grading, `capture_edit_baseline` returns image, settings, preferences and comparison ID together. Reuse it; Initial stays fixed. Without an inspectable starting image, do not invent a new visual grade. Exact supplied adjustments can bypass images unless review is enabled/requested; relative changes need current values.
-2. **Choose a direction.** Identify the feeling, qualities to preserve and few changes with a material benefit. Keep a successful existing foundation; leaving the image unchanged is valid. For a new grade, use the color order below without compulsory passes.
-3. **Make the useful changes together.** Combine already-decided global controls in one `set_develop_settings` call; retain previous values and reuse returned readback. Inspect a major foundation/WB/exposure change before choosing further color work when necessary; do not guess dependent decisions to save a call.
-4. **Assess selectively.** Use `compare_photo_edit` when pixels answer a real decision. Compare Initial and Previous accepted for intent, attention, light, color, detail and lost character. Accept only a successful inspected candidate; acceptance saves evidence, not undo or human approval. Correct a demonstrated cause instead of accumulating compensations. Aim for one coherent adjustment and, when useful, one targeted correction: a planning target, not a hard limit or a required second pass.
-5. **Finish.** Stop when the brief is met and available evidence shows no material regression. With final review enabled/requested, inspect one final comparison or reuse equivalent evidence after the last write. With it off, finish after readback without an extra final image. Distinguish settings applied from visually assessed results; disclose missing or freshness-unverified evidence.
+- **Digital** ([references/digital.md](references/digital.md)) is the default: camera files, RAW or JPEG with camera and lens data.
+- **Film** ([references/film.md](references/film.md)) when the photos are scans of film: the person says so, or the files look like scanner output (TIFF or JPEG, a scanner or lab device as camera model, no lens data, roll-and-frame style file names).
+- When unsure, read the metadata of two or three photos (`get_photo_metadata`). If it is still unclear, ask once. A set can contain both; choose per photo.
 
-## Color decisions in a useful order
+## Order of work
 
-Keep the current rendering, or choose a needed profile/preset foundation early → settle exposure and WB together → shape broad tones, using a curve only when useful → refine specific hue/saturation/luminance relationships → add intentional tonal color only if needed and supported → finish authorized local work, texture and sequence consistency. Skip satisfactory stages. Revisit the foundation when it causes downstream problems. [Color workflow](references/color-workflow.md) explains tools, exceptions and current API limits.
+1. **Scope.** Resolve the catalog and exact photo IDs once (`lightroom_status`, then `target_photo_ref` for "this" or the selection for "these"). No target is not permission to use the filmstrip.
+2. **Survey.** For more than a few photos, one `get_develop_settings` call shows which are already edited, and `analyze_photos` groups them into scenes and edit groups with one representative each ([batch execution](references/batch-execution.md)).
+3. **Look and decide.** `capture_edit_baseline` on the photo (or each representative). Name the mood in plain words and what must be kept.
+4. **Edit by the method:** diagnose and preserve, tone, then palette, then local light and texture. Combine decided settings in one `set_develop_settings` write.
+5. **Verify** against the baseline with the method's review questions, when pixels answer a real question or review is enabled or requested.
+6. **Transfer** a representative's settings to the rest of its group in one call, adjusting exposure by the reported offsets; then check the group for outliers.
+7. **Stop** when the mood is reached and nothing regressed. After two corrective passes that do not solve a problem, go back to tone instead of stacking fixes.
 
-## Quality and control
+## Rules that always apply
 
-Make the subject, gesture or atmosphere readable without requiring it to be brightest. Preserve useful shadows, meaningful highlights, natural skin variation and convincing colored light. Strong color and softness can be intentional; halos, muddy whites or accidental loss of important detail are regressions. Reduce uncertain changes, not the strength of an explicit style request. Research informs choices, not universal recipes.
+- Respect existing work: keep creative edits unless asked; keep technical fixes and build on them. General grading never touches crop, geometry or existing masks; masks, cleanup, ratings, labels and export need their own scope.
+- Honor "show me first"; otherwise finish authorized work without repeated approvals. Ask only about consequential ambiguity.
+- Follow `edit_preferences`; omit `snapshot` to follow them. Reconcile uncertain writes before retrying; never replay edits to get a fresh preview.
+- Describe results in terms of light and colour, never as another photographer's style.
 
-For a series, inspect frozen-scope sheets and transfer-challenging representatives. Share character, not identical exposure/WB. Batch decided corrections and inspect every outcome; use [batch guidance](references/batch-execution.md) when needed.
-
-Honor “show me first”; otherwise finish authorized work without repeated approvals. Ask only about consequential ambiguity. Preserve scope and unrelated choices on follow-ups. Follow `edit_preferences`; omit `snapshot` to follow policy. General grading preserves geometry/local corrections; masks, cleanup, ratings, labels and exports need corresponding scope. Serialize same-photo dependencies. Reconcile uncertain writes; never replay edits to repair previews. Evidence is not recovery; snapshots have no general restore API.
-
-Optional depth: [photographic judgment and anonymous examples](references/techniques.md), [presets and reusable looks](references/passes-and-presets.md), [recovery and API limits](references/execution.md).
+Tool details, recovery and limits: [execution](references/execution.md).

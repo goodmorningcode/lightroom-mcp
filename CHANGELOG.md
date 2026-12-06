@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- [62 tools](docs/TOOLS.md) (was 54): `list_folders`, `create_virtual_copy`, `apply_auto_adjustments` (Auto tone and white balance without changing the selection), `apply_look`, `list_snapshots`, `apply_snapshot`, `delete_snapshot` and `analyze_photos`.
+- `set_develop_settings` adds 43 typed keys: Color Grading wheels, B&W mix, Calibration, defringe/chromatic aberration, lens vignetting and profile scales, perspective offsets and post-crop vignette highlight contrast.
+- `search_photos` filters by camera, lens, ISO, focal length, aperture, shutter, minimum rating, flag, colour label, edited, file type, virtual copy, folder (optionally with subfolders), collection ID and free text.
+- `list_folders` shows the folder tree; `create_virtual_copy` makes virtual copies and restores the selection.
+- `list_collections` returns IDs and can include smart-collection rules; `create_collection` can create a collection set.
+- `analyze_photos` measures exposure, focus (whole frame and sharpest region, ranked within the call), near-duplicates and scene/edit groups (capture time, camera, colour and layout, EV100 with per-photo exposure offsets) for up to 200 photos from Lightroom preview pixels, without returning images. Compact output by default; `detail` gives full numbers.
+- `apply_look` applies one of ten built-in looks (clean soft, muted film, warm bright, cool cinematic, soft pastel, flat light contrast, matte fade, moody dark, graphic and grainy black and white) to one photo or up to 1000 in one call, scaled by `amount` (0 removes it, up to 150). Looks only change point and parametric curves, HSL, Color Grading, Calibration, presence, grain and vignette, never exposure, white balance or basic tone.
+- Develop writes appear as named "Lightroom MCP: ..." steps in Lightroom's History panel.
+- Single-photo Develop writes without snapshots save one fewer progress file.
+- Mask geometry is now given and returned in displayed coordinates (after rotation and crop, 0..1 from the top-left of the photo as previewed); linear `angle` 0 is strongest at the top, fading downward. `space: "native"` keeps the old uncropped native form. `geometry.type` is optional, `list_masks` returns radial/linear geometry, and results flag `geometry_approximate` when perspective/Upright is active.
+- `create_mask` can add, subtract or intersect a subject, sky or background component on an existing mask (`mask_id` + `operation`).
+- Shorter mask tool descriptions.
+- Much smaller results. Catalog IDs are 8 hex characters (they change if the catalog file moves); photo references are Lightroom's local number (`4127`), and `<catalog_id>:<n>`, paths and file names still work as input. Develop writes return `state`, `updated` and grouped `results` with the changed keys and values (37 identical writes: 314 KB to 0.3 KB); operation IDs, snapshots and timings appear only when a write is not clean or with `detail: true`. `get_develop_settings` returns a summary of non-neutral settings by default, `keys` for chosen ones and `detail: true` for everything (one photo: 8 KB to 0.35 KB; 80 photos: 676 KB to 9.5 KB). Photo lists return reference, file name and only non-default rating/flag/label/virtual-copy facts, with optional `fields` and the shared folder once (50 rows: 20 KB to 2.4 KB). Previews and contact sheets drop diagnostics unless a cell failed or `detail: true` (24 cells: 9 KB to 1.3 KB). Nulls, empty lists and false values are omitted. Sheets and query IDs last 60 minutes, and later sheet pages keep the first page's size.
+
 ## 1.0.0
 
 First public release.

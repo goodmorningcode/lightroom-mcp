@@ -14,7 +14,11 @@ function M.photo(c,p,options,data)
     local out={photo_ref=C.ref(c,p),
         metadata={},exif={},exif_raw={},iptc={},keywords=J.array(),location={},
         unavailable_fields=J.array(),unsupported_fields=J.array()}
-    if options.include_develop~=false then out.develop_settings=U.clone(p:getDevelopSettings()) end
+    -- Files keep complete state; tool results carry the compact Develop summary.
+    if options.include_develop~=false then
+        local settings=p:getDevelopSettings()
+        if options.full_develop then out.develop_settings=U.clone(settings) else out.develop=require('Develop').compact(settings) end
+    end
     local function read(method,key,group)
         local formatted=method=='getFormattedMetadata'
         local value=(formatted and data.formatted or data.raw)[p][key]
@@ -48,7 +52,7 @@ function M.photo(c,p,options,data)
 end
 function M.readMany(c,photos,options)
     options=options or {};local profile=options.profile or 'full'
-    if profile=='summary' then return C.summaries(c,photos) end
+    if profile=='summary' then return (C.rows(c,photos,options.fields or (options.full_develop and C.ROW_FIELDS))) end
     if profile=='labels' then
         local raw=Bulk.read(c,photos,{'rating','pickStatus','colorNameForLabel'})
         local formatted=Bulk.read(c,photos,{'label'},true);local out=J.array()
@@ -96,7 +100,7 @@ local function setLabel(a,key,value,label)
     end end) end
     local actual,readErrors=Bulk.read(c,photos,{key})
     for _,p in ipairs(photos) do U.check(not readErrors[p][key] and (actual[p][key] or 0)==value,'METADATA_READBACK_UNCERTAIN','Could not verify '..key..'; inspect before retrying') end
-    return {updated=#photos,changed=#changed,unchanged=#photos-#changed,photos=C.summaries(c,photos)}
+    return {updated=#photos,changed=#changed,unchanged=#photos-#changed,photos=(C.rows(c,photos))}
 end
 function M.rating(a)return setLabel(a,'rating',a.rating,'Set photo ratings')end
 function M.flag(a)return setLabel(a,'pickStatus',({pick=1,reject=-1,none=0})[a.flag],'Set photo flags')end

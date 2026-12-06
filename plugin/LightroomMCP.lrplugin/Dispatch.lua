@@ -27,10 +27,12 @@ local handlers={
     list_develop_presets=D.list,get_develop_preset=D.preset,compare_develop_presets=D.compare,
     create_develop_preset=D.create,export_develop_preset=D.export,apply_develop_preset=D.apply,
     copy_develop_settings=D.copy,set_develop_settings=D.set,get_develop_settings=D.get,create_snapshot=D.snapshot,
+    list_snapshots=D.snapshots,apply_snapshot=D.applySnapshot,delete_snapshot=D.deleteSnapshot,apply_auto_adjustments=D.auto,
     list_masks=Masks.list,get_mask_settings=Masks.get,create_mask=Masks.create,
     set_mask_geometry=Masks.geometry,set_mask_settings=Masks.set,delete_mask=Masks.delete,invert_mask=Masks.invert,
     open_cleanup_tool=Cleanup.open,list_cleanup_spots=Cleanup.list,get_cleanup_spot=Cleanup.get,
     edit_cleanup_spot=Cleanup.edit,delete_cleanup_spot=Cleanup.delete,
+    list_folders=L.folders,create_virtual_copy=require('VirtualCopies').create,
 }
 -- Internal renderer is never included in MCP discovery or accepted via the public Rust tool router.
 for _,t in ipairs(contracts) do if t.name=='export_photos' then
@@ -54,15 +56,24 @@ end end
 schemas._apply_decisions={type='object',additionalProperties=false,required={'catalog_id','items','allow_partial'},properties={catalog_id={type='string',minLength=1,maxLength=4096},allow_partial={type='boolean'},items={type='array',minItems=1,maxItems=1000,items={type='object'}}}}
 handlers._plan_decisions=Decisions.plan;handlers._apply_decisions=Decisions.apply
 schemas._sheet_members={type='object',additionalProperties=false,required={'catalog_id'},properties={catalog_id={type='string'},photo_refs={type='array',minItems=1,maxItems=10000,items={type='string'}},use_selection={type='boolean'}}}
-schemas._sheet_thumbnails={type='object',additionalProperties=false,required={'catalog_id','sheet_id','request_id','photo_refs'},properties={catalog_id={type='string'},sheet_id={type='string'},request_id={type='string'},preview_mode={type='string',enum=J.array({'auto','fast','fresh'})},photo_refs={type='array',minItems=1,maxItems=36,items={type='string'}}}}
+schemas._sheet_thumbnails={type='object',additionalProperties=false,required={'catalog_id','sheet_id','request_id','photo_refs'},properties={catalog_id={type='string'},sheet_id={type='string'},request_id={type='string'},preview_mode={type='string',enum=J.array({'auto','fast','fresh'})},facts={type='boolean'},photo_refs={type='array',minItems=1,maxItems=36,items={type='string'}}}}
 handlers._sheet_members=IO.sheetMembers;handlers._sheet_thumbnails=IO.sheetThumbnails
 schemas._preview_cache_info={type='object',additionalProperties=false,required={'catalog_id','photo_refs'},properties={catalog_id={type='string'},photo_refs={type='array',maxItems=36,items={type='string'}}}}
 handlers._preview_cache_info=IO.cacheInfo
 schemas._comparison_preview={type='object',additionalProperties=false,required={'catalog_id','photo_id','size'},properties={catalog_id={type='string'},photo_id={type='string'},size={type='integer',minimum=256,maximum=1600},mode={type='string',enum=J.array({'auto','fast','fresh'})}}}
 handlers._comparison_preview=IO.comparisonPreview
+-- Diagnostic for `lightroom-mcp bench-previews` only; read-only, never in tools.json.
+schemas._benchmark_previews={type='object',additionalProperties=false,required={'catalog_id'},properties={catalog_id={type='string'},limit={type='integer',minimum=1,maximum=50},
+    edges={type='array',minItems=1,maxItems=8,items={type='integer',minimum=64,maximum=4096}}}}
+handlers._benchmark_previews=require('Benchmark').previews
+-- `bench-previews --after-edit` only: nudges Exposure2012 by 0.01 and restores it.
+schemas._benchmark_after_edit={type='object',additionalProperties=false,required={'catalog_id','phase'},properties={catalog_id={type='string'},
+    phase={type='string',enum=J.array({'info','A','B'})},wait_seconds={type='integer',minimum=1,maximum=30}}}
+handlers._benchmark_after_edit=require('Benchmark').afterEdit
 -- Only these writes are independent of catalog-wide collections/keywords/presets.
 local photoOnly={set_develop_settings=true,copy_develop_settings=true,apply_develop_preset=true,
-    create_snapshot=true,set_rating=true,set_flag=true,set_color_label=true,set_metadata=true,set_gps=true,set_location=true,_render_photo=true,_apply_decisions=true}
+    create_snapshot=true,apply_snapshot=true,delete_snapshot=true,apply_auto_adjustments=true,set_rating=true,set_flag=true,set_color_label=true,set_metadata=true,set_gps=true,set_location=true,_render_photo=true,_apply_decisions=true}
+handlers.apply_look=require('Looks').apply;photoOnly.apply_look=true
 local developUI={list_masks=true,get_mask_settings=true,create_mask=true,set_mask_geometry=true,set_mask_settings=true,delete_mask=true,invert_mask=true,
     open_cleanup_tool=true,list_cleanup_spots=true,get_cleanup_spot=true,edit_cleanup_spot=true,delete_cleanup_spot=true}
 -- Resolve aliases to immutable catalog identities before scheduling. Two clients
@@ -70,7 +81,7 @@ local developUI={list_masks=true,get_mask_settings=true,create_mask=true,set_mas
 function X.prepare(name,args)
     U.check(handlers[name] and schemas[name],'UNKNOWN_TOOL','Action is not allowed')
     V.schema(schemas[name],args)
-    local resources={keys={},write=(definitions[name] or {}).write or name=='_render_photo' or name=='_import_photos' or name=='_apply_decisions',bypass=name=='lightroom_status'}
+    local resources={keys={},write=(definitions[name] or {}).write or name=='_render_photo' or name=='_import_photos' or name=='_apply_decisions' or name=='_benchmark_after_edit',bypass=name=='lightroom_status'}
     if resources.bypass then return args,resources end
     args=U.clone(args)
     local c=args.catalog_id and C.active(args)
@@ -124,7 +135,10 @@ function X.run(name,args,ctx)
         if s then Paths.validate(s) end
     end
     if ctx then ctx.check_cancel() end
-    return handlers[name](args,ctx)
+    local result=handlers[name](args,ctx)
+    -- Internal actions feed Rust unchanged; public results omit empty values.
+    if name:sub(1,1)~='_' then U.prune(result) end
+    return result
 end
 function X.names()local out=J.array();for name in pairs(handlers) do out[#out+1]=name end;table.sort(out);return out end
 return X

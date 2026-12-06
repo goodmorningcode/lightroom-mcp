@@ -6,6 +6,7 @@ use lightroom_mcp::{
 };
 use serde_json::{Value, json};
 use std::io::{IsTerminal, Write};
+mod bench;
 
 #[derive(Parser)]
 #[command(
@@ -55,6 +56,37 @@ enum Command {
     RpcReceipt { request_id: String },
     /// Release an orphaned Lua claim, only with Lightroom closed. Does not replay it.
     Recover { operation_id: String },
+    /// Time Lightroom's thumbnail SDK and the preview cache separately for the selected photos (read-only diagnostic).
+    BenchPreviews {
+        /// Photos from the current selection to measure (1..50).
+        #[arg(long, default_value_t = 8)]
+        limit: u64,
+        /// Comma-separated long edges in pixels.
+        #[arg(long, value_delimiter = ',', default_value = "256,512,1024,2048")]
+        edges: Vec<u64>,
+        /// Print the full measurements as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Instead: nudge Exposure2012 of the active photo by 0.01 and time fresh pixels (then restore it).
+        #[arg(long)]
+        after_edit: bool,
+    },
+}
+fn bench_error(e: anyhow::Error) -> anyhow::Error {
+    let text = format!("{e:#}");
+    if text.contains("os error 2") || text.contains("os error 61") {
+        anyhow::anyhow!(
+            "The Lightroom MCP companion is not running: start it with lightroom-mcp restart, then open Lightroom ({text})"
+        )
+    } else if text.contains("NO_SELECTION") {
+        anyhow::anyhow!("Nothing is selected: select photos in Lightroom's Library grid first")
+    } else if text.contains("LIGHTROOM_NOT_CONNECTED") || text.contains("NO_CATALOG") {
+        anyhow::anyhow!(
+            "Lightroom is not connected: open Lightroom Classic with the Lightroom MCP plug-in enabled and a catalog loaded ({text})"
+        )
+    } else {
+        e
+    }
 }
 fn print(v: &Value) -> Result<()> {
     println!("{}", serde_json::to_string_pretty(v)?);
@@ -187,6 +219,48 @@ async fn main() -> Result<()> {
                 "Receipt too large"
             );
             print(&serde_json::from_slice(&std::fs::read(f)?)?)
+        }
+        Command::BenchPreviews {
+            limit,
+            edges,
+            json,
+            after_edit,
+        } => {
+            if after_edit {
+                let phase = |name: &'static str| {
+                    let p = &p;
+                    async move {
+                        request(p, "bench_after_edit", json!({"phase":name}))
+                            .await
+                            .map_err(bench_error)
+                    }
+                };
+                let info = phase("info").await?;
+                eprintln!(
+                    "Will change and restore Exposure2012 (4 history steps, net zero) on {} {}; takes about 45 seconds...",
+                    info["photo_ref"].as_str().unwrap_or("?"),
+                    info["file_format"].as_str().unwrap_or("")
+                );
+                let a = phase("A").await?;
+                let b = phase("B").await?;
+                let all = json!({"photo":info,"phase_a":a,"phase_b":b});
+                return if json {
+                    print(&all)
+                } else {
+                    print!("{}", bench::after_edit_report(&all));
+                    Ok(())
+                };
+            }
+            eprintln!("Measuring; each SDK request may wait up to 15 seconds...");
+            let r = request(&p, "bench_previews", json!({"limit":limit,"edges":edges}))
+                .await
+                .map_err(bench_error)?;
+            if json {
+                print(&r)
+            } else {
+                print!("{}", bench::report(&r, &edges));
+                Ok(())
+            }
         }
         Command::Recover { operation_id } => {
             p.load()?;

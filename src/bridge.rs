@@ -133,7 +133,9 @@ impl Bridge {
         let running = self.paths.spool("running").join(format!("{id}.json"));
         if !response.exists() && !pending.exists() && !running.exists() {
             let request = json!({"version":1,"id":id,"action":action,"params":args,"created_at":now(),"expires_at":now()+seconds,"daemon_version":crate::lifecycle::VERSION});
-            atomic_json(&pending, &request)?;
+            // Not durable: Lua claims it with an un-synced move anyway; a request lost to
+            // power failure was never executed and leaves no receipt to contradict.
+            crate::config::ephemeral_json(&pending, &request)?;
         }
         let started = tokio::time::Instant::now();
         let deadline = started + Duration::from_secs(seconds);
@@ -164,6 +166,7 @@ impl Bridge {
                     let file = result["image_file"].as_str().map(std::path::PathBuf::from);
                     let result = crate::thumbnail::response(
                         self.paths.clone(),
+                        args["catalog_id"].clone(),
                         result,
                         args["size"].as_u64().unwrap_or(512).min(2000) as u32,
                     )
@@ -277,7 +280,9 @@ impl Bridge {
     }
 }
 
-fn receipt_poll(elapsed: Duration, ceiling: Duration) -> Duration {
+/// Short-then-backoff poll: 5 ms for the first 100 ms, 20 ms until 1 s, then 50 ms
+/// (never above `ceiling`, never below 5 ms). Shared by every file-mailbox wait.
+pub(crate) fn receipt_poll(elapsed: Duration, ceiling: Duration) -> Duration {
     let millis = if elapsed < Duration::from_millis(100) {
         5
     } else if elapsed < Duration::from_secs(1) {

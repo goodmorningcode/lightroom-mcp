@@ -91,7 +91,13 @@ function J.encode(root)
         if v==J.null or v==nil then return 'null' end
         if type(v)=='boolean' then return v and 'true' or 'false' end
         if type(v)=='string' then return quote(v) end
-        if type(v)=='number' then assert(v==v and v~=math.huge and v~=-math.huge,'Non-finite number');return string.format('%.17g',v) end
+        if type(v)=='number' then
+            assert(v==v and v~=math.huge and v~=-math.huge,'Non-finite number')
+            -- Shortest form that reads back exactly: 0.35, not 0.34999999999999998.
+            local text=string.format('%.15g',v)
+            if tonumber(text)~=v then text=string.format('%.17g',v) end
+            return text
+        end
         assert(type(v)=='table','Non-JSON value');assert(not seen[v],'Cyclic JSON value');seen[v]=true
         local out={};local isArray=J.isArray(v) or v[1]~=nil
         if isArray then

@@ -48,11 +48,14 @@ local function settings(s,id)
     guardMask(s,id);return values,ranges
 end
 function M.list(a,ctx)
-    local s=open(a,ctx);return {photo_ref=s.photo_ref,masks=masks(s),selected_mask=s.call('getSelectedMask') or J.null}
+    local s=open(a,ctx);local rows=masks(s);local shapes,approximate=Geometry.readAll(s.photo,a.space)
+    for _,mask in ipairs(rows) do mask.geometry=shapes[mask.id] end
+    return {photo_ref=s.photo_ref,masks=rows,selected_mask=s.call('getSelectedMask') or J.null,space=a.space or 'displayed',geometry_approximate=approximate}
 end
 function M.get(a,ctx)
     local s=open(a,ctx);select(s,a.mask_id);local values,ranges=settings(s,a.mask_id)
-    return {photo_ref=s.photo_ref,mask_id=a.mask_id,settings=values,ranges=ranges,geometry=Geometry.read(s.photo,a.mask_id) or J.null}
+    local geometry,approximate=Geometry.read(s.photo,a.mask_id,a.space)
+    return {photo_ref=s.photo_ref,mask_id=a.mask_id,settings=values,ranges=ranges,geometry=geometry or J.null,space=a.space or 'displayed',geometry_approximate=approximate}
 end
 function M.set(a,ctx)
     local s=open(a,ctx);select(s,a.mask_id);local values,ranges=settings(s,a.mask_id)
@@ -77,10 +80,38 @@ end
 function M.geometry(a,ctx)
     local s=open(a,ctx);select(s,a.mask_id);return Geometry.write(s,a,ctx,false)
 end
+-- Documented LrDevelopController component operations (Lightroom Classic 13+).
+local COMBINE={add='addToCurrentMask',subtract='subtractFromCurrentMask',intersect='intersectWithCurrentMask'}
+local function combine(s,a,ctx)
+    local fn=COMBINE[a.operation]
+    U.check(Context.supported({fn}),'UNSUPPORTED_FEATURE','This Lightroom version cannot combine mask components')
+    U.expect(s.photo:getDevelopSettings(),a.expected_settings)
+    select(s,a.mask_id)
+    local function current()
+        local ids,target={},nil
+        for _,mask in ipairs(masks(s)) do ids[#ids+1]=mask.id;if mask.id==a.mask_id then target=mask end end
+        return target,#ids
+    end
+    local before,count=current();local tools=#before.tools
+    s.snapshot();U.expect(s.photo:getDevelopSettings(),a.expected_settings);select(s,a.mask_id)
+    if ctx then ctx.progress('detect_mask') end
+    s.call(fn,'aiSelection',a.mask_type)
+    for _=1,100 do
+        local target,n=current()
+        U.check(target and n==count,'MASK_CREATION_UNCONFIRMED','Mask list changed unexpectedly; inspect list_masks before retrying')
+        if #target.tools>tools then return {photo_ref=s.photo_ref,mask_id=a.mask_id,mask=target,operation=a.operation,snapshot_name=s.snapshot_name or J.null} end
+        Tasks.sleep(.1)
+    end
+    U.fail('MASK_CREATION_UNCONFIRMED','AI detection did not add a component in time. It may still finish; inspect list_masks before retrying')
+end
 function M.create(a,ctx)
     local s=open(a,ctx)
-    if a.mask_type=='radial' or a.mask_type=='linear' then return Geometry.write(s,a,ctx,true) end
+    local geometric=a.mask_type=='radial' or a.mask_type=='linear'
+    U.check((a.operation==nil)==(a.mask_id==nil),'INVALID_ARGUMENT','operation and mask_id go together')
+    U.check(not (geometric and a.operation),'INVALID_ARGUMENT','Only subject, sky and background can be combined into an existing mask')
+    if geometric then return Geometry.write(s,a,ctx,true) end
     U.check(not a.geometry,'INVALID_ARGUMENT','AI masks do not accept geometry')
+    if a.operation then return combine(s,a,ctx) end
     U.expect(s.photo:getDevelopSettings(),a.expected_settings)
     local before={};for _,mask in ipairs(masks(s)) do before[mask.id]=true end
     s.snapshot();U.expect(s.photo:getDevelopSettings(),a.expected_settings);s.guard()

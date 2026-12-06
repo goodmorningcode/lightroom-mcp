@@ -101,7 +101,7 @@ npx -y @arc-photo/lightroom-mcp@latest restart
 
 **2. Choose how careful edits should be.** In Lightroom, open **File → Plug-in Manager → Lightroom MCP**. Three options, all off by default:
 
-- **Create recovery snapshots before edits**: a Lightroom snapshot before each change. Go back any time from Lightroom's Snapshots panel.
+- **Create recovery snapshots before edits**: a Lightroom snapshot before each change. Go back any time from Lightroom's Snapshots panel, or ask the assistant to list and restore a snapshot.
 - **Automatically check for conflicting edits**: notices if you changed a photo by hand while the assistant was working on it.
 - **Final visual review**: the assistant looks at the finished result before handing back. Slower, more thorough.
 
@@ -134,7 +134,7 @@ The other open Lightroom Classic MCP servers we looked at (December 2026) pair t
 
 What you get on top of that:
 
-- **54 tools**, not only sliders: curves, presets, masks, cleanup spots, snapshots, ratings, flags, keywords, GPS and IPTC, collections, import and export.
+- **62 tools**, not only sliders: curves, presets, masks, cleanup spots, snapshots, ratings, flags, keywords, GPS and IPTC, collections, import and export.
 - **Real batches.** Different edits for up to 1000 photos in one call, with a result reported for every photo.
 - **The assistant can see your photos.** It reads the previews Lightroom already has, puts a whole sequence on one contact sheet, and compares before and after. No export is needed to look at a picture.
 - **Careful by default.** Files are read and written only inside folders you allow. Ratings and flags are applied from a plan that is reviewed first. Exports are tracked jobs that survive a closed chat.
@@ -150,14 +150,14 @@ What you get on top of that:
 - "Brighten the subject with a radial mask."
 - "Export my selected photos as JPEGs to this folder."
 
-Capabilities depend on Lightroom's plugin SDK. Color Grading wheels, Point Color and calibration are not available as direct controls.
+Capabilities depend on Lightroom's plugin SDK. Color Grading wheels, B&W mix and Calibration are available as typed Develop settings; Point Color is not available.
 
 ## Tools at a glance
 
 | Work | Available tools |
 | --- | --- |
 | Find and inspect | Search, explicit selection, metadata, Develop settings, previews, contact sheets |
-| Edit and reuse | Global tone/color controls, master/RGB curves, presets, scoped setting copies, snapshots, before/after comparisons |
+| Edit and reuse | Global tone/color controls, Color Grading, B&W mix, Calibration, lens corrections, master/RGB curves, Auto tone/white balance, built-in looks with adjustable strength, presets, scoped setting copies, snapshots (create, list, restore, delete), before/after comparisons |
 | Local corrections | Supported masks, radial/linear geometry and adjustments, existing cleanup corrections; red-eye opens Lightroom's manual tool |
 | Organize | Reviewed ratings/flags, color labels, keywords, IPTC/GPS, collections and empty collection-set removal |
 | Deliver | Local imports, metadata export, durable export jobs and progress |
