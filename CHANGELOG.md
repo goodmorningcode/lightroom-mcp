@@ -12,6 +12,7 @@
 - Writing `ConvertToGrayscale` (looks, `set_develop_settings`, `copy_develop_settings`) on a raw file writes Adobe Monochrome or Adobe Color in the same step when the profile disagrees, so black and white really renders in black and white (verified for raw files); a profile that already matches, or one the caller supplies, is kept. A result is only `applied` when the profile agrees. Photos left with the flag set but a colour profile are repaired by the next write.
 - `apply_look` with an `amount` other than 100 no longer reports a readback mismatch on photos left black and white; a mismatch names the differing keys.
 - Copying all settings from a photo whose profile carries an older version stamp no longer reports `uncertain`: Lightroom restamps the profile version on write, and the readback now ignores that stamp only.
+- The two black and white looks set Split Toning and Color Grading midtone/global saturation to 0, so a tint left by an earlier colour look or edit no longer colours the monochrome result.
 - Photo IDs that are not photos in the catalog are rejected with `PHOTO_NOT_FOUND` by every tool.
 - `changed` no longer lists keys Lightroom stopped reporting as `null`.
 - Masks and cleanup tools wait for Lightroom to finish switching to Develop and selecting the photo before changing anything, so the first call after other work no longer fails with `DEVELOP_CONTEXT_CHANGED`.

@@ -2469,6 +2469,18 @@ test('ConvertToGrayscale writes repair a flag that disagrees with the profile',f
     local cur=p:getDevelopSettings();active:withWriteAccessDo('x',function()require('Develop').write(p,{ConvertToGrayscale=true,Look=own},'x',cur)end)
     assert(p.settings.Look.Name=='Own Mono')
 end)
+test('black and white looks remove a tint left by a colour look',function()
+    editPrefs={}
+    local p=active.photosById[1];p.settings.Look=colorLook()
+    call('apply_look',{photo_id=ref(1),look='film-muted'})
+    assert(p.settings.SplitToningHighlightSaturation>0 and p.settings.SplitToningShadowSaturation>0)
+    for _,look in ipairs({'graphic-bw','grainy-bw'}) do
+        p.settings.ColorGradeMidtoneSat=5;p.settings.ColorGradeGlobalSat=4;p.settings.SplitToningShadowSaturation=10
+        local r=call('apply_look',{photo_id=ref(1),look=look,amount=60})
+        assert(outcome(r,ref(1)).status=='applied',J.encode(r))
+        for _,key in ipairs({'SplitToningShadowSaturation','SplitToningHighlightSaturation','ColorGradeMidtoneSat','ColorGradeGlobalSat'}) do assert(p.settings[key]==0,look..' '..key) end
+    end
+end)
 test('a restamped profile version is not a readback difference',function()
     editPrefs={}
     local p,q=active.photosById[1],active.photosById[3]

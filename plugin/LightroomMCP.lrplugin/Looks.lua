@@ -122,6 +122,8 @@ L.LOOKS={
         ToneCurvePV2012={0,4, 64,56, 128,128, 192,200, 255,245},
         ParametricDarks=-10, ParametricLights=10,
         Clarity2012=-5, GrainAmount=10, GrainSize=25, GrainFrequency=50,
+        -- Neutral monochrome: a tint left by an earlier colour look or edit is removed.
+        SplitToningShadowSaturation=0, SplitToningHighlightSaturation=0, ColorGradeMidtoneSat=0, ColorGradeGlobalSat=0,
     }},
     -- Pattern: rough graphic black and white; skin lifted, very dark skies and foliage; strong parametric contrast with slightly lifted blacks; heavier coarse grain; light vignette.
     {id='grainy-bw',name='Grainy Black and White',description='Gritty high-contrast monochrome, heavy grain',settings={
@@ -133,6 +135,8 @@ L.LOOKS={
         Clarity2012=-5,
         GrainAmount=35, GrainSize=30, GrainFrequency=55,
         PostCropVignetteAmount=-8, PostCropVignetteMidpoint=45, PostCropVignetteFeather=60, PostCropVignetteStyle=1,
+        -- Neutral monochrome: a tint left by an earlier colour look or edit is removed.
+        SplitToningShadowSaturation=0, SplitToningHighlightSaturation=0, ColorGradeMidtoneSat=0, ColorGradeGlobalSat=0,
     }},
 }
 L.BY_ID={};for _,look in ipairs(L.LOOKS) do L.BY_ID[look.id]=look end
