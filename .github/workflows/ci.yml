@@ -1,0 +1,83 @@
+name: CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: sudo apt-get update && sudo apt-get install -y lua5.1 lua-filesystem
+      - run: python -m pip install -r tests/requirements.txt
+      - run: python scripts/check.py --lua lua5.1
+
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      BINARY: target/release/lightroom-mcp${{ matrix.os == 'windows-latest' && '.exe' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - run: cargo fmt --all -- --check
+      - run: cargo test --locked
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo build --release --locked
+      - run: python scripts/smoke_native.py --binary "$BINARY"
+      - if: runner.os != 'Linux'
+        run: python scripts/smoke_install.py --binary "$BINARY"
+      - name: Universal macOS binary
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo build --release --locked --target aarch64-apple-darwin --target x86_64-apple-darwin
+          mkdir -p target/universal
+          lipo -create -output target/universal/lightroom-mcp \
+            target/aarch64-apple-darwin/release/lightroom-mcp target/x86_64-apple-darwin/release/lightroom-mcp
+          target/universal/lightroom-mcp --version
+      - if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: binary-macos
+          path: target/universal/lightroom-mcp
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: binary-windows
+          path: target/release/lightroom-mcp.exe
+
+  package:
+    needs: [checks, build]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: binary-*
+          path: binaries
+      - run: chmod +x binaries/binary-macos/lightroom-mcp
+      - run: >-
+          python3 scripts/package.py
+          --mac-binary binaries/binary-macos/lightroom-mcp
+          --windows-binary binaries/binary-windows/lightroom-mcp.exe
+      - run: python3 scripts/check_packages.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/

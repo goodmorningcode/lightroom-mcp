@@ -1,0 +1,4 @@
+interface:
+  display_name: "Edit photos"
+  short_description: "Finish photographs with editorial judgment"
+  default_prompt: "Use $lightroom-edit to finish my selected Lightroom photos. Choose a coherent treatment from the light, subject and my preferences; preserve what works, correct distractions, and deliver one considered result without making me direct every adjustment."

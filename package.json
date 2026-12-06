@@ -1,0 +1,45 @@
+{
+  "name": "@arc-photo/lightroom-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "MCP server for Adobe Lightroom Classic: search, organize, edit, color grade and export photos from your AI assistant.",
+  "license": "MIT",
+  "author": "Arc",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/goodmorningcode/lightroom-mcp.git"
+  },
+  "homepage": "https://github.com/goodmorningcode/lightroom-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/goodmorningcode/lightroom-mcp/issues"
+  },
+  "bin": {
+    "lightroom-mcp": "cli.cjs"
+  },
+  "keywords": [
+    "lightroom",
+    "lightroom-classic",
+    "mcp",
+    "model-context-protocol",
+    "photography",
+    "photo-editing",
+    "color-grading"
+  ],
+  "files": [
+    "cli.cjs",
+    "bin/",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "README.md"
+  ],
+  "os": [
+    "darwin",
+    "win32"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

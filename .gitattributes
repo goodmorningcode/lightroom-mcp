@@ -1,0 +1,21 @@
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.icns binary
+*.webp binary
+*.tif binary
+*.tiff binary
+*.dng binary
+*.pdf binary
+*.zip binary
+*.tgz binary
+*.gz binary
+*.tar binary
+*.xz binary
+*.7z binary
+*.exe binary
+*.dll binary

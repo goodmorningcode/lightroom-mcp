@@ -1,0 +1,37 @@
+[package]
+name = "lightroom-mcp"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+description = "Lightroom MCP: fast local Adobe Lightroom Classic tools with contact sheets, reviewed culling and durable exports"
+
+[dependencies]
+anyhow = "1.0"
+base64 = "0.22"
+clap = { version = "4.5", features = ["derive"] }
+fs2 = "0.4"
+image = { version = "=0.25.8", default-features = false, features = ["jpeg"] }
+moxcms = "=0.7.11"
+font8x8 = "=0.3.1"
+libc = "0.2"
+rmcp = { version = "=3.5.1", default-features = false, features = ["server", "transport-io"] }
+rusqlite = { version = "0.37", features = ["bundled", "limits"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+tokio = { version = "1.48", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "fs", "sync", "time", "signal", "process"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1.18", features = ["v4", "serde"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Threading"] }
+
+[dev-dependencies]
+tempfile = "3.23"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

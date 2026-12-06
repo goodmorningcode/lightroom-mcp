@@ -1,0 +1,4 @@
+interface:
+  display_name: "Pick and rate photos"
+  short_description: "Rate, pick and organize photographs editorially"
+  default_prompt: "Use $lightroom-editorial-review to pick the best photos from my Lightroom selection and show the proposed Picks."

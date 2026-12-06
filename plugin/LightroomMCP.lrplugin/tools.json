@@ -1,0 +1,5464 @@
+[
+  {
+    "name": "lightroom_status",
+    "description": "Report active catalog, plugin version, and supported capabilities.",
+    "backend": "lightroom",
+    "write": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "search_photos",
+    "description": "Search Lightroom using SDK filters. Returns stable query_id for paging; cached membership expires after 5 minutes.",
+    "backend": "lightroom",
+    "write": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "filename": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "keywords": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "minItems": 1,
+          "maxItems": 1000,
+          "uniqueItems": true
+        },
+        "rating": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "start_date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "end_date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "query_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "selection",
+            "catalog"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        }
+      },
+      "required": [
+        "catalog_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_selected_photos",
+    "description": "Read explicit selection only; no target returns an empty set. Returns target_photo_ref separately and query_id for frozen membership/target paging (5 minutes). Reuse exact references for follow-up edits.",
+    "backend": "lightroom",
+    "write": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "query_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "catalog_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_photo_metadata",
+    "description": "Read EXIF, IPTC, GPS, keyword hierarchy, virtual-copy identity and Develop settings.",
+    "backend": "lightroom",
+    "write": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+        },
+        "profile": {
+          "type": "string",
+          "enum": [
+            "labels",
+            "summary",
+            "full"
+          ]
+        },
+        "include_develop": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_photo_preview",
+    "description": "Return a JPEG without changing selection. First use mapped Lightroom preview files; on a miss race SDK thumbnails against filesystem previews for up to 10 seconds. If a larger SDK request fails with \"error loading thumb\", retry once at 256 pixels within that window. First usable result wins. Large JPEGs are resized in Rust and reusable SDK thumbnails are cached asynchronously. No export rendering or waitForRender is used. auto and fast both use cache/SDK pixels, always freshness=unverified; timestamps are only readiness hints. Legacy fresh mode returns FRESH_PREVIEW_UNAVAILABLE. A missing image reports not ready; never repeat edits to repair it. Default requested edge 512; output bounded to 2000 pixels/3.5 MB.",
+    "backend": "lightroom",
+    "write": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 64,
+          "maximum": 2048
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "fast",
+            "fresh"
+          ]
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_gps",
+    "description": "Set GPS coordinates; altitude is preserved unless explicitly changed or cleared.",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          },
+          "minItems": 1,
+          "maxItems": 1000,
+          "uniqueItems": true
+        },
+        "latitude": {
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90
+        },
+        "longitude": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180
+        },
+        "altitude": {
+          "type": "number",
+          "minimum": -20000,
+          "maximum": 100000
+        },
+        "clear_altitude": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_ids",
+        "latitude",
+        "longitude"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_location",
+    "description": "Change only supplied IPTC location fields; empty text clears a field.",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          },
+          "minItems": 1,
+          "maxItems": 1000,
+          "uniqueItems": true
+        },
+        "sublocation": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        },
+        "city": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        },
+        "state_province": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        },
+        "country": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        },
+        "iso_country_code": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_ids"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_metadata",
+    "description": "Change supplied IPTC description, creator/contact, editorial, rights and workflow fields. Empty text clears a field. EXIF capture data and copyright status are read-only.",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          },
+          "minItems": 1,
+          "maxItems": 1000,
+          "uniqueItems": true
+        },
+        "title": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        },
+        "caption": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        },
+        "headline": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        },
+        "creator": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        },
+        "creator_job_title": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        },
+        "creator_address": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        },
+        "creator_city": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        },
+        "creator_state_province": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        },
+        "creator_postal_code": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        },
+        "creator_country": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        },
+        "creator_phone": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        },
+        "creator_email": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        },
+        "creator_url": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        },
+        "copyright": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        },
+        "rights_usage_terms": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        },
+        "copyright_info_url": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        },
+        "iptc_subject_code": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        },
+        "description_writer": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        },
+        "iptc_category": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        },
+        "iptc_other_categories": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        },
+        "date_created": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        },
+        "intellectual_genre": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        },
+        "scene": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        },
+        "job_identifier": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        },
+        "instructions": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        },
+        "provider": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        },
+        "source": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16384
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_ids"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "list_collections",
+    "description": "List regular/smart collections and collection sets with disambiguating paths.",
+    "backend": "lightroom",
+    "write": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        }
+      },
+      "required": [
+        "catalog_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "create_collection",
+    "description": "Create a collection and missing parent sets. Never delete or merge existing objects.",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "parent": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "catalog_id",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "add_to_collection",
+    "description": "Add exact photos to a regular collection.",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "collection_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "photo_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          },
+          "minItems": 1,
+          "maxItems": 1000,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "catalog_id",
+        "collection_name",
+        "photo_ids"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "remove_from_collection",
+    "description": "Remove photos from a regular collection, not from disk or catalog.",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "collection_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "photo_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          },
+          "minItems": 1,
+          "maxItems": 1000,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "catalog_id",
+        "collection_name",
+        "photo_ids"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_collection_photos",
+    "description": "Page photos in a regular or smart collection.",
+    "backend": "lightroom",
+    "write": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "collection_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        }
+      },
+      "required": [
+        "catalog_id",
+        "collection_name"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "delete_collection",
+    "description": "Delete a regular or smart collection, or an empty collection set; never delete its photos. Nonempty sets are rejected.",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "collection_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "catalog_id",
+        "collection_name"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_keywords",
+    "description": "Add/remove keywords. Missing additions are created by default. Removing a leaf name detaches all matching keywords from the selected photos, not the catalog; full Parent|Child paths are exact.",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          },
+          "minItems": 1,
+          "maxItems": 1000,
+          "uniqueItems": true
+        },
+        "add_keywords": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "minItems": 1,
+          "maxItems": 1000,
+          "uniqueItems": true
+        },
+        "remove_keywords": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "minItems": 1,
+          "maxItems": 1000,
+          "uniqueItems": true
+        },
+        "create_missing": {
+          "type": "boolean",
+          "description": "Defaults to true; false requires existing keywords."
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_ids"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "list_keywords",
+    "description": "List keyword paths, synonyms and export flags; filter by parent/query.",
+    "backend": "lightroom",
+    "write": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "parent": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "paths_only": {
+          "type": "boolean"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        }
+      },
+      "required": [
+        "catalog_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "rename_keyword",
+    "description": "Rename one unambiguous keyword; reject sibling collisions.",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "keyword": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "new_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "catalog_id",
+        "keyword",
+        "new_name"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_rating",
+    "description": "Set 1..5 stars; rating 0 clears stars using the Lightroom SDK nil representation.",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          },
+          "minItems": 1,
+          "maxItems": 1000,
+          "uniqueItems": true
+        },
+        "rating": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_ids",
+        "rating"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_flag",
+    "description": "Set pick/reject/unflagged status.",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          },
+          "minItems": 1,
+          "maxItems": 1000,
+          "uniqueItems": true
+        },
+        "flag": {
+          "type": "string",
+          "enum": [
+            "pick",
+            "reject",
+            "none"
+          ]
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_ids",
+        "flag"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "import_photos",
+    "description": "Import a file or directory recursively by default; recursive=false visits only direct children. Copy mode preserves subfolders. Companion validates every source/destination against allowed roots and rejects symlinks/junctions.",
+    "backend": "companion",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "source_path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "copy_to": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "collection_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "recursive": {
+          "type": "boolean",
+          "description": "Defaults to true for folders; false imports direct children only."
+        }
+      },
+      "required": [
+        "catalog_id",
+        "source_path"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "export_photos",
+    "description": "Create a persistent export job with per-file results. Poll get_job; do not repeat on a client timeout.",
+    "backend": "companion",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          },
+          "minItems": 1,
+          "maxItems": 1000,
+          "uniqueItems": true
+        },
+        "destination": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "jpeg",
+            "png",
+            "tiff",
+            "original"
+          ]
+        },
+        "quality": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "on_existing": {
+          "type": "string",
+          "enum": [
+            "rename",
+            "overwrite",
+            "skip"
+          ]
+        },
+        "strip_gps": {
+          "type": "boolean",
+          "description": "Default true for rendered formats; original export cannot promise metadata removal."
+        },
+        "color_space": {
+          "type": "string",
+          "enum": [
+            "sRGB",
+            "AdobeRGB",
+            "ProPhotoRGB"
+          ]
+        },
+        "tiff_bit_depth": {
+          "type": "integer",
+          "enum": [
+            8,
+            16
+          ]
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_ids",
+        "destination"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "export_photo_metadata",
+    "description": "Export a bounded metadata set to JSON within an approved root; default refuses replacement.",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          },
+          "minItems": 1,
+          "maxItems": 1000,
+          "uniqueItems": true
+        },
+        "destination": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "overwrite": {
+          "type": "boolean"
+        },
+        "profile": {
+          "type": "string",
+          "enum": [
+            "labels",
+            "summary",
+            "full"
+          ]
+        },
+        "include_develop": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "catalog_id",
+        "destination"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "list_develop_presets",
+    "description": "List Lightroom presets and plugin-owned checkpoints.",
+    "backend": "lightroom",
+    "write": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        }
+      },
+      "required": [
+        "catalog_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_develop_preset",
+    "description": "Inspect an exact preset: deterministic affected setting families, explicit zero fields and unchecked dependency fields. include_settings=false returns a compact summary; default includes full settings. Omitted fields are not resets; effects are definition facts, not visual predictions.",
+    "backend": "lightroom",
+    "write": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "preset_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "preset_uuid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "preset_folder": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "preset_scope": {
+          "type": "string",
+          "enum": [
+            "lightroom",
+            "plugin"
+          ]
+        },
+        "include_settings": {
+          "type": "boolean",
+          "description": "Default true; false omits full settings while retaining effects and identity."
+        }
+      },
+      "required": [
+        "catalog_id"
+      ],
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "preset_name"
+          ]
+        },
+        {
+          "required": [
+            "preset_uuid"
+          ]
+        }
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "compare_develop_presets",
+    "description": "Deterministic preset diff excluding volatile MaskID/CorrectionID values.",
+    "backend": "lightroom",
+    "write": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "base": {
+          "type": "object",
+          "properties": {
+            "preset_name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "preset_uuid": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "preset_folder": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "preset_scope": {
+              "type": "string",
+              "enum": [
+                "lightroom",
+                "plugin"
+              ]
+            }
+          },
+          "required": [],
+          "additionalProperties": false,
+          "anyOf": [
+            {
+              "required": [
+                "preset_name"
+              ]
+            },
+            {
+              "required": [
+                "preset_uuid"
+              ]
+            }
+          ]
+        },
+        "candidate": {
+          "type": "object",
+          "properties": {
+            "preset_name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "preset_uuid": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "preset_folder": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "preset_scope": {
+              "type": "string",
+              "enum": [
+                "lightroom",
+                "plugin"
+              ]
+            }
+          },
+          "required": [],
+          "additionalProperties": false,
+          "anyOf": [
+            {
+              "required": [
+                "preset_name"
+              ]
+            },
+            {
+              "required": [
+                "preset_uuid"
+              ]
+            }
+          ]
+        }
+      },
+      "required": [
+        "catalog_id",
+        "base",
+        "candidate"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "create_develop_preset",
+    "description": "Capture explicitly selected settings in a new named plugin checkpoint; names are not overwritten. Returns persisted settings and settings_verified; reuse successful readback without a second preset inspection. If verification fails, inspect the returned UUID rather than recreating.",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+        },
+        "preset_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "settings": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "Blacks2012",
+              "Clarity2012",
+              "ColorNoiseReduction",
+              "ColorNoiseReductionDetail",
+              "ColorNoiseReductionSmoothness",
+              "Contrast2012",
+              "ConvertToGrayscale",
+              "CropAngle",
+              "CropBottom",
+              "CropLeft",
+              "CropRight",
+              "CropTop",
+              "Dehaze",
+              "Exposure2012",
+              "GrainAmount",
+              "GrainFrequency",
+              "GrainSize",
+              "Highlights2012",
+              "HueAdjustmentAqua",
+              "HueAdjustmentBlue",
+              "HueAdjustmentGreen",
+              "HueAdjustmentMagenta",
+              "HueAdjustmentOrange",
+              "HueAdjustmentPurple",
+              "HueAdjustmentRed",
+              "HueAdjustmentYellow",
+              "LensManualDistortionAmount",
+              "LensProfileEnable",
+              "LuminanceAdjustmentAqua",
+              "LuminanceAdjustmentBlue",
+              "LuminanceAdjustmentGreen",
+              "LuminanceAdjustmentMagenta",
+              "LuminanceAdjustmentOrange",
+              "LuminanceAdjustmentPurple",
+              "LuminanceAdjustmentRed",
+              "LuminanceAdjustmentYellow",
+              "LuminanceNoiseReductionContrast",
+              "LuminanceNoiseReductionDetail",
+              "LuminanceSmoothing",
+              "ParametricDarks",
+              "ParametricHighlightSplit",
+              "ParametricHighlights",
+              "ParametricLights",
+              "ParametricMidtoneSplit",
+              "ParametricShadowSplit",
+              "ParametricShadows",
+              "PerspectiveAspect",
+              "PerspectiveHorizontal",
+              "PerspectiveRotate",
+              "PerspectiveScale",
+              "PerspectiveUpright",
+              "PerspectiveVertical",
+              "PostCropVignetteAmount",
+              "PostCropVignetteFeather",
+              "PostCropVignetteMidpoint",
+              "PostCropVignetteRoundness",
+              "PostCropVignetteStyle",
+              "Saturation",
+              "SaturationAdjustmentAqua",
+              "SaturationAdjustmentBlue",
+              "SaturationAdjustmentGreen",
+              "SaturationAdjustmentMagenta",
+              "SaturationAdjustmentOrange",
+              "SaturationAdjustmentPurple",
+              "SaturationAdjustmentRed",
+              "SaturationAdjustmentYellow",
+              "Shadows2012",
+              "SharpenDetail",
+              "SharpenEdgeMasking",
+              "SharpenRadius",
+              "Sharpness",
+              "Temperature",
+              "Texture",
+              "Tint",
+              "ToneCurveName2012",
+              "ToneCurvePV2012",
+              "ToneCurvePV2012Blue",
+              "ToneCurvePV2012Green",
+              "ToneCurvePV2012Red",
+              "Vibrance",
+              "WhiteBalance",
+              "Whites2012"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 82,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_id",
+        "preset_name",
+        "settings"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "export_develop_preset",
+    "description": "Copy an exportable preset backing file without overwrite and without changing its format.",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "preset_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "preset_uuid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "preset_folder": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "preset_scope": {
+          "type": "string",
+          "enum": [
+            "lightroom",
+            "plugin"
+          ]
+        },
+        "destination_dir": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "filename": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "catalog_id",
+        "destination_dir"
+      ],
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "preset_name"
+          ]
+        },
+        {
+          "required": [
+            "preset_uuid"
+          ]
+        }
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "apply_develop_preset",
+    "description": "Apply an exact preset, with optional pre-edit snapshots and per-photo readback.",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          },
+          "minItems": 1,
+          "maxItems": 1000,
+          "uniqueItems": true
+        },
+        "preset_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "preset_uuid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "preset_folder": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "preset_scope": {
+          "type": "string",
+          "enum": [
+            "lightroom",
+            "plugin"
+          ]
+        },
+        "snapshot": {
+          "type": "boolean",
+          "description": "Override the plugin snapshot preference (off by default). True creates a uniquely named pre-edit snapshot; false skips it."
+        },
+        "expected_settings": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Optional optimistic precondition. Values must match current Develop settings before a write."
+        },
+        "chunk_size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "allow_partial": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_ids"
+      ],
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "preset_name"
+          ]
+        },
+        {
+          "required": [
+            "preset_uuid"
+          ]
+        }
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "copy_develop_settings",
+    "description": "Copy all settings, including SDK-provided nested settings, or an explicit key subset. Snapshots follow the plugin preference (off by default).",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "source_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+        },
+        "target_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          },
+          "minItems": 1,
+          "maxItems": 1000,
+          "uniqueItems": true
+        },
+        "settings": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "Blacks2012",
+              "Clarity2012",
+              "ColorNoiseReduction",
+              "ColorNoiseReductionDetail",
+              "ColorNoiseReductionSmoothness",
+              "Contrast2012",
+              "ConvertToGrayscale",
+              "CropAngle",
+              "CropBottom",
+              "CropLeft",
+              "CropRight",
+              "CropTop",
+              "Dehaze",
+              "Exposure2012",
+              "GrainAmount",
+              "GrainFrequency",
+              "GrainSize",
+              "Highlights2012",
+              "HueAdjustmentAqua",
+              "HueAdjustmentBlue",
+              "HueAdjustmentGreen",
+              "HueAdjustmentMagenta",
+              "HueAdjustmentOrange",
+              "HueAdjustmentPurple",
+              "HueAdjustmentRed",
+              "HueAdjustmentYellow",
+              "LensManualDistortionAmount",
+              "LensProfileEnable",
+              "LuminanceAdjustmentAqua",
+              "LuminanceAdjustmentBlue",
+              "LuminanceAdjustmentGreen",
+              "LuminanceAdjustmentMagenta",
+              "LuminanceAdjustmentOrange",
+              "LuminanceAdjustmentPurple",
+              "LuminanceAdjustmentRed",
+              "LuminanceAdjustmentYellow",
+              "LuminanceNoiseReductionContrast",
+              "LuminanceNoiseReductionDetail",
+              "LuminanceSmoothing",
+              "ParametricDarks",
+              "ParametricHighlightSplit",
+              "ParametricHighlights",
+              "ParametricLights",
+              "ParametricMidtoneSplit",
+              "ParametricShadowSplit",
+              "ParametricShadows",
+              "PerspectiveAspect",
+              "PerspectiveHorizontal",
+              "PerspectiveRotate",
+              "PerspectiveScale",
+              "PerspectiveUpright",
+              "PerspectiveVertical",
+              "PostCropVignetteAmount",
+              "PostCropVignetteFeather",
+              "PostCropVignetteMidpoint",
+              "PostCropVignetteRoundness",
+              "PostCropVignetteStyle",
+              "Saturation",
+              "SaturationAdjustmentAqua",
+              "SaturationAdjustmentBlue",
+              "SaturationAdjustmentGreen",
+              "SaturationAdjustmentMagenta",
+              "SaturationAdjustmentOrange",
+              "SaturationAdjustmentPurple",
+              "SaturationAdjustmentRed",
+              "SaturationAdjustmentYellow",
+              "Shadows2012",
+              "SharpenDetail",
+              "SharpenEdgeMasking",
+              "SharpenRadius",
+              "Sharpness",
+              "Temperature",
+              "Texture",
+              "Tint",
+              "ToneCurveName2012",
+              "ToneCurvePV2012",
+              "ToneCurvePV2012Blue",
+              "ToneCurvePV2012Green",
+              "ToneCurvePV2012Red",
+              "Vibrance",
+              "WhiteBalance",
+              "Whites2012"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 82,
+          "uniqueItems": true
+        },
+        "snapshot": {
+          "type": "boolean",
+          "description": "Override the plugin snapshot preference (off by default). True creates a uniquely named pre-edit snapshot; false skips it."
+        },
+        "expected_settings": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Optional optimistic precondition. Values must match current Develop settings before a write."
+        },
+        "chunk_size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "allow_partial": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "catalog_id",
+        "source_id",
+        "target_ids"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_develop_settings",
+    "description": "Apply strictly typed Develop settings with per-photo readback. Use photo_id/settings for one photo, or edits for up to 1000 distinct photos with different corrections in one call. Never combine these forms. Common recipes should use copy_develop_settings with explicit keys. Batches preflight before writing, reject duplicate targets, and retain partial/uncertain outcomes; inspect before retrying.",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+        },
+        "settings": {
+          "type": "object",
+          "properties": {
+            "Blacks2012": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "Clarity2012": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "ColorNoiseReduction": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "ColorNoiseReductionDetail": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "ColorNoiseReductionSmoothness": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "Contrast2012": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "ConvertToGrayscale": {
+              "type": "boolean"
+            },
+            "CropAngle": {
+              "type": "number",
+              "minimum": -45,
+              "maximum": 45
+            },
+            "CropBottom": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "CropLeft": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "CropRight": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "CropTop": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "Dehaze": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "Exposure2012": {
+              "type": "number",
+              "minimum": -5,
+              "maximum": 5
+            },
+            "GrainAmount": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "GrainFrequency": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "GrainSize": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "Highlights2012": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "HueAdjustmentAqua": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "HueAdjustmentBlue": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "HueAdjustmentGreen": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "HueAdjustmentMagenta": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "HueAdjustmentOrange": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "HueAdjustmentPurple": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "HueAdjustmentRed": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "HueAdjustmentYellow": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "LensManualDistortionAmount": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "LensProfileEnable": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "LuminanceAdjustmentAqua": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "LuminanceAdjustmentBlue": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "LuminanceAdjustmentGreen": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "LuminanceAdjustmentMagenta": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "LuminanceAdjustmentOrange": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "LuminanceAdjustmentPurple": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "LuminanceAdjustmentRed": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "LuminanceAdjustmentYellow": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "LuminanceNoiseReductionContrast": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "LuminanceNoiseReductionDetail": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "LuminanceSmoothing": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "ParametricDarks": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "ParametricHighlightSplit": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "ParametricHighlights": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "ParametricLights": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "ParametricMidtoneSplit": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "ParametricShadowSplit": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "ParametricShadows": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "PerspectiveAspect": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "PerspectiveHorizontal": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "PerspectiveRotate": {
+              "type": "number",
+              "minimum": -10,
+              "maximum": 10
+            },
+            "PerspectiveScale": {
+              "type": "number",
+              "minimum": 50,
+              "maximum": 150
+            },
+            "PerspectiveUpright": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 6
+            },
+            "PerspectiveVertical": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "PostCropVignetteAmount": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "PostCropVignetteFeather": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "PostCropVignetteMidpoint": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "PostCropVignetteRoundness": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "PostCropVignetteStyle": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3
+            },
+            "Saturation": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "SaturationAdjustmentAqua": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "SaturationAdjustmentBlue": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "SaturationAdjustmentGreen": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "SaturationAdjustmentMagenta": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "SaturationAdjustmentOrange": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "SaturationAdjustmentPurple": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "SaturationAdjustmentRed": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "SaturationAdjustmentYellow": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "Shadows2012": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "SharpenDetail": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "SharpenEdgeMasking": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "SharpenRadius": {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 3
+            },
+            "Sharpness": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 150
+            },
+            "Temperature": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": -100,
+                  "maximum": 100
+                },
+                {
+                  "type": "number",
+                  "minimum": 1000,
+                  "maximum": 50000
+                }
+              ],
+              "description": "Relative white balance (-100..100) for rendered formats, or Kelvin (1000..50000) for RAW; adapter checks the current representation."
+            },
+            "Texture": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "Tint": {
+              "type": "number",
+              "minimum": -150,
+              "maximum": 150
+            },
+            "ToneCurveName2012": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "ToneCurvePV2012": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              },
+              "minItems": 4,
+              "maxItems": 64,
+              "uniqueItems": false
+            },
+            "ToneCurvePV2012Blue": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              },
+              "minItems": 4,
+              "maxItems": 64,
+              "uniqueItems": false
+            },
+            "ToneCurvePV2012Green": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              },
+              "minItems": 4,
+              "maxItems": 64,
+              "uniqueItems": false
+            },
+            "ToneCurvePV2012Red": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              },
+              "minItems": 4,
+              "maxItems": 64,
+              "uniqueItems": false
+            },
+            "Vibrance": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            },
+            "WhiteBalance": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "Whites2012": {
+              "type": "number",
+              "minimum": -100,
+              "maximum": 100
+            }
+          },
+          "required": [],
+          "additionalProperties": false,
+          "minProperties": 1
+        },
+        "edits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "photo_ref": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096,
+                "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+              },
+              "settings": {
+                "type": "object",
+                "properties": {
+                  "Blacks2012": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "Clarity2012": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "ColorNoiseReduction": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "ColorNoiseReductionDetail": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "ColorNoiseReductionSmoothness": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "Contrast2012": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "ConvertToGrayscale": {
+                    "type": "boolean"
+                  },
+                  "CropAngle": {
+                    "type": "number",
+                    "minimum": -45,
+                    "maximum": 45
+                  },
+                  "CropBottom": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "CropLeft": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "CropRight": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "CropTop": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "Dehaze": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "Exposure2012": {
+                    "type": "number",
+                    "minimum": -5,
+                    "maximum": 5
+                  },
+                  "GrainAmount": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "GrainFrequency": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "GrainSize": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "Highlights2012": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "HueAdjustmentAqua": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "HueAdjustmentBlue": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "HueAdjustmentGreen": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "HueAdjustmentMagenta": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "HueAdjustmentOrange": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "HueAdjustmentPurple": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "HueAdjustmentRed": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "HueAdjustmentYellow": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "LensManualDistortionAmount": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "LensProfileEnable": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "LuminanceAdjustmentAqua": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "LuminanceAdjustmentBlue": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "LuminanceAdjustmentGreen": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "LuminanceAdjustmentMagenta": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "LuminanceAdjustmentOrange": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "LuminanceAdjustmentPurple": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "LuminanceAdjustmentRed": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "LuminanceAdjustmentYellow": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "LuminanceNoiseReductionContrast": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "LuminanceNoiseReductionDetail": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "LuminanceSmoothing": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "ParametricDarks": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "ParametricHighlightSplit": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "ParametricHighlights": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "ParametricLights": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "ParametricMidtoneSplit": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "ParametricShadowSplit": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "ParametricShadows": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "PerspectiveAspect": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "PerspectiveHorizontal": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "PerspectiveRotate": {
+                    "type": "number",
+                    "minimum": -10,
+                    "maximum": 10
+                  },
+                  "PerspectiveScale": {
+                    "type": "number",
+                    "minimum": 50,
+                    "maximum": 150
+                  },
+                  "PerspectiveUpright": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 6
+                  },
+                  "PerspectiveVertical": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "PostCropVignetteAmount": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "PostCropVignetteFeather": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "PostCropVignetteMidpoint": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "PostCropVignetteRoundness": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "PostCropVignetteStyle": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 3
+                  },
+                  "Saturation": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "SaturationAdjustmentAqua": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "SaturationAdjustmentBlue": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "SaturationAdjustmentGreen": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "SaturationAdjustmentMagenta": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "SaturationAdjustmentOrange": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "SaturationAdjustmentPurple": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "SaturationAdjustmentRed": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "SaturationAdjustmentYellow": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "Shadows2012": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "SharpenDetail": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "SharpenEdgeMasking": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "SharpenRadius": {
+                    "type": "number",
+                    "minimum": 0.5,
+                    "maximum": 3
+                  },
+                  "Sharpness": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 150
+                  },
+                  "Temperature": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "minimum": -100,
+                        "maximum": 100
+                      },
+                      {
+                        "type": "number",
+                        "minimum": 1000,
+                        "maximum": 50000
+                      }
+                    ],
+                    "description": "Relative white balance (-100..100) for rendered formats, or Kelvin (1000..50000) for RAW; adapter checks the current representation."
+                  },
+                  "Texture": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "Tint": {
+                    "type": "number",
+                    "minimum": -150,
+                    "maximum": 150
+                  },
+                  "ToneCurveName2012": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "ToneCurvePV2012": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 255
+                    },
+                    "minItems": 4,
+                    "maxItems": 64,
+                    "uniqueItems": false
+                  },
+                  "ToneCurvePV2012Blue": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 255
+                    },
+                    "minItems": 4,
+                    "maxItems": 64,
+                    "uniqueItems": false
+                  },
+                  "ToneCurvePV2012Green": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 255
+                    },
+                    "minItems": 4,
+                    "maxItems": 64,
+                    "uniqueItems": false
+                  },
+                  "ToneCurvePV2012Red": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 255
+                    },
+                    "minItems": 4,
+                    "maxItems": 64,
+                    "uniqueItems": false
+                  },
+                  "Vibrance": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "WhiteBalance": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "Whites2012": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  }
+                },
+                "required": [],
+                "additionalProperties": false,
+                "minProperties": 1
+              },
+              "expected_settings": {
+                "type": "object",
+                "additionalProperties": true,
+                "description": "Optional optimistic precondition. Values must match current Develop settings before a write."
+              }
+            },
+            "required": [
+              "photo_ref",
+              "settings"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 1000,
+          "uniqueItems": true
+        },
+        "snapshot": {
+          "type": "boolean",
+          "description": "Override the plugin snapshot preference (off by default). True creates a uniquely named pre-edit snapshot; false skips it."
+        },
+        "expected_settings": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Optional optimistic precondition. Values must match current Develop settings before a write."
+        },
+        "chunk_size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "allow_partial": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "catalog_id"
+      ],
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "photo_id",
+            "settings"
+          ],
+          "not": {
+            "required": [
+              "edits"
+            ]
+          }
+        },
+        {
+          "required": [
+            "edits"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "photo_id"
+                ]
+              },
+              {
+                "required": [
+                  "settings"
+                ]
+              },
+              {
+                "required": [
+                  "expected_settings"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "resolve_photo",
+    "description": "Resolve an exact path, filename, numeric ID or photo_ref without making edits. Returns all matches including virtual copies; choose an exact photo_ref when ambiguous.",
+    "backend": "lightroom",
+    "write": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_develop_settings",
+    "description": "Read current full Develop state for photo_id or up to 100 photo_ids (exclusive). Bulk returns per-photo outcomes within a 4 MiB settings budget; retry omitted rows in a smaller batch. Reuse settings already returned by capture_edit_baseline or a successful write; reread only when missing, uncertain or externally changed.",
+    "backend": "lightroom",
+    "write": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+        },
+        "photo_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          },
+          "minItems": 1,
+          "maxItems": 100,
+          "uniqueItems": true
+        },
+        "allow_partial": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "catalog_id"
+      ],
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "photo_id"
+          ],
+          "not": {
+            "required": [
+              "photo_ids"
+            ]
+          }
+        },
+        {
+          "required": [
+            "photo_ids"
+          ],
+          "not": {
+            "required": [
+              "photo_id"
+            ]
+          }
+        }
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "create_snapshot",
+    "description": "Create a named Develop snapshot without replacing an existing snapshot.",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_id",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_job",
+    "description": "Read an export/decision job or a direct Lightroom operation ID, including retained chunk progress. Inspect uncertain outcomes before retrying.",
+    "backend": "companion",
+    "write": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "job_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "job_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "list_jobs",
+    "description": "List recent local export and reviewed decision jobs; use get_job for full details.",
+    "backend": "companion",
+    "write": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "cancel_job",
+    "description": "Request cancellation between export stages. Files already exported are kept.",
+    "backend": "companion",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "job_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "job_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "list_masks",
+    "description": "List mask IDs and component tools on one photo. Selects only the requested photo and opens Develop; leaves it selected. UI-dependent operations serialize across clients. Do not interact with Lightroom during the call.",
+    "backend": "lightroom",
+    "write": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_mask_settings",
+    "description": "Read one mask's supported local values, SDK ranges and geometry for a single radial/linear component. Use these ranges before editing. Selects only the requested photo and opens Develop; leaves it selected. UI-dependent operations serialize across clients. Do not interact with Lightroom during the call.",
+    "backend": "lightroom",
+    "write": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+        },
+        "mask_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Exact mask ID returned by list_masks for this photo."
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_id",
+        "mask_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "create_mask",
+    "description": "Create an AI subject/sky/background mask, or an automatically positioned radial/linear mask with required geometry. New geometric masks have neutral adjustments; use set_mask_settings to apply the effect. Preserves existing masks; snapshots follow the plugin preference. Inspect masks after uncertainty rather than repeating. For visual decisions use comparison tools or get_photo_preview(mode=auto); filesystem/SDK previews wait up to 10 seconds without export fallback and remain freshness-unverified. Do not move selection or repeat edits to repair a preview. Selects only the requested photo and opens Develop; leaves it selected. UI-dependent operations serialize across clients. Do not interact with Lightroom during the call.",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+        },
+        "mask_type": {
+          "type": "string",
+          "enum": [
+            "subject",
+            "sky",
+            "background",
+            "radial",
+            "linear"
+          ]
+        },
+        "geometry": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "radial"
+                  ]
+                },
+                "center_x": {
+                  "type": "number",
+                  "minimum": -2,
+                  "maximum": 3
+                },
+                "center_y": {
+                  "type": "number",
+                  "minimum": -2,
+                  "maximum": 3
+                },
+                "angle": {
+                  "type": "number",
+                  "minimum": -180,
+                  "maximum": 180
+                },
+                "width": {
+                  "type": "number",
+                  "minimum": 0.001,
+                  "maximum": 4
+                },
+                "height": {
+                  "type": "number",
+                  "minimum": 0.001,
+                  "maximum": 4
+                },
+                "feather": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                }
+              },
+              "required": [
+                "type",
+                "center_x",
+                "center_y",
+                "width",
+                "height",
+                "angle",
+                "feather"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "linear"
+                  ]
+                },
+                "center_x": {
+                  "type": "number",
+                  "minimum": -2,
+                  "maximum": 3
+                },
+                "center_y": {
+                  "type": "number",
+                  "minimum": -2,
+                  "maximum": 3
+                },
+                "angle": {
+                  "type": "number",
+                  "minimum": -180,
+                  "maximum": 180
+                },
+                "feather": {
+                  "type": "number",
+                  "minimum": 0.001,
+                  "maximum": 4
+                }
+              },
+              "required": [
+                "type",
+                "center_x",
+                "center_y",
+                "angle",
+                "feather"
+              ],
+              "additionalProperties": false
+            }
+          ],
+          "description": "Normalized uncropped native image coordinates, before orientation/crop/perspective. x right, y down. Angle is clockwise degrees. Radial width/height are fractions of image width/height; feather is 0..100 percent. Linear angle points from full strength toward zero; feather is transition length as a fraction of image height (its size/softness control)."
+        },
+        "snapshot": {
+          "type": "boolean",
+          "description": "Override the plugin snapshot preference (off by default). True creates a uniquely named pre-edit snapshot; false skips it."
+        },
+        "expected_settings": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Optional optimistic precondition. Values must match current Develop settings before a write."
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_id",
+        "mask_type"
+      ],
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "properties": {
+            "mask_type": {
+              "type": "string",
+              "enum": [
+                "subject",
+                "sky",
+                "background"
+              ]
+            }
+          }
+        },
+        {
+          "properties": {
+            "mask_type": {
+              "type": "string",
+              "enum": [
+                "radial",
+                "linear"
+              ]
+            }
+          },
+          "required": [
+            "geometry"
+          ]
+        }
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_mask_geometry",
+    "description": "Reposition/resize/rotate/feather a single radial or linear mask component, preserving its adjustments and all other masks. Pass the complete geometry and expected_geometry from get_mask_settings. Composite and AI masks are rejected. Optional snapshot and verified readback. For visual decisions use comparison tools or get_photo_preview(mode=auto); filesystem/SDK previews wait up to 10 seconds without export fallback and remain freshness-unverified. Do not move selection or repeat edits to repair a preview. Selects only the requested photo and opens Develop; leaves it selected. UI-dependent operations serialize across clients. Do not interact with Lightroom during the call.",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+        },
+        "mask_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Exact mask ID returned by list_masks for this photo."
+        },
+        "geometry": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "radial"
+                  ]
+                },
+                "center_x": {
+                  "type": "number",
+                  "minimum": -2,
+                  "maximum": 3
+                },
+                "center_y": {
+                  "type": "number",
+                  "minimum": -2,
+                  "maximum": 3
+                },
+                "angle": {
+                  "type": "number",
+                  "minimum": -180,
+                  "maximum": 180
+                },
+                "width": {
+                  "type": "number",
+                  "minimum": 0.001,
+                  "maximum": 4
+                },
+                "height": {
+                  "type": "number",
+                  "minimum": 0.001,
+                  "maximum": 4
+                },
+                "feather": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                }
+              },
+              "required": [
+                "type",
+                "center_x",
+                "center_y",
+                "width",
+                "height",
+                "angle",
+                "feather"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "linear"
+                  ]
+                },
+                "center_x": {
+                  "type": "number",
+                  "minimum": -2,
+                  "maximum": 3
+                },
+                "center_y": {
+                  "type": "number",
+                  "minimum": -2,
+                  "maximum": 3
+                },
+                "angle": {
+                  "type": "number",
+                  "minimum": -180,
+                  "maximum": 180
+                },
+                "feather": {
+                  "type": "number",
+                  "minimum": 0.001,
+                  "maximum": 4
+                }
+              },
+              "required": [
+                "type",
+                "center_x",
+                "center_y",
+                "angle",
+                "feather"
+              ],
+              "additionalProperties": false
+            }
+          ],
+          "description": "Normalized uncropped native image coordinates, before orientation/crop/perspective. x right, y down. Angle is clockwise degrees. Radial width/height are fractions of image width/height; feather is 0..100 percent. Linear angle points from full strength toward zero; feather is transition length as a fraction of image height (its size/softness control)."
+        },
+        "expected_geometry": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "radial"
+                  ]
+                },
+                "center_x": {
+                  "type": "number",
+                  "minimum": -2,
+                  "maximum": 3
+                },
+                "center_y": {
+                  "type": "number",
+                  "minimum": -2,
+                  "maximum": 3
+                },
+                "angle": {
+                  "type": "number",
+                  "minimum": -180,
+                  "maximum": 180
+                },
+                "width": {
+                  "type": "number",
+                  "minimum": 0.001,
+                  "maximum": 4
+                },
+                "height": {
+                  "type": "number",
+                  "minimum": 0.001,
+                  "maximum": 4
+                },
+                "feather": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                }
+              },
+              "required": [
+                "type",
+                "center_x",
+                "center_y",
+                "width",
+                "height",
+                "angle",
+                "feather"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "linear"
+                  ]
+                },
+                "center_x": {
+                  "type": "number",
+                  "minimum": -2,
+                  "maximum": 3
+                },
+                "center_y": {
+                  "type": "number",
+                  "minimum": -2,
+                  "maximum": 3
+                },
+                "angle": {
+                  "type": "number",
+                  "minimum": -180,
+                  "maximum": 180
+                },
+                "feather": {
+                  "type": "number",
+                  "minimum": 0.001,
+                  "maximum": 4
+                }
+              },
+              "required": [
+                "type",
+                "center_x",
+                "center_y",
+                "angle",
+                "feather"
+              ],
+              "additionalProperties": false
+            }
+          ],
+          "description": "Normalized uncropped native image coordinates, before orientation/crop/perspective. x right, y down. Angle is clockwise degrees. Radial width/height are fractions of image width/height; feather is 0..100 percent. Linear angle points from full strength toward zero; feather is transition length as a fraction of image height (its size/softness control)."
+        },
+        "snapshot": {
+          "type": "boolean",
+          "description": "Override the plugin snapshot preference (off by default). True creates a uniquely named pre-edit snapshot; false skips it."
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_id",
+        "mask_id",
+        "geometry",
+        "expected_geometry"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_mask_settings",
+    "description": "Edit only supplied local mask adjustments, validated against current SDK ranges, with snapshot and readback. Combine related slider changes in one settings object. expected_settings refers to local mask values. For visual decisions use comparison tools or get_photo_preview(mode=auto); filesystem/SDK previews wait up to 10 seconds without export fallback and remain freshness-unverified. Do not move selection or repeat edits to repair a preview. Selects only the requested photo and opens Develop; leaves it selected. UI-dependent operations serialize across clients. Do not interact with Lightroom during the call.",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+        },
+        "mask_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Exact mask ID returned by list_masks for this photo."
+        },
+        "settings": {
+          "type": "object",
+          "properties": {
+            "local_Exposure": {
+              "type": "number",
+              "minimum": -1000,
+              "maximum": 1000
+            },
+            "local_Contrast": {
+              "type": "number",
+              "minimum": -1000,
+              "maximum": 1000
+            },
+            "local_Highlights": {
+              "type": "number",
+              "minimum": -1000,
+              "maximum": 1000
+            },
+            "local_Shadows": {
+              "type": "number",
+              "minimum": -1000,
+              "maximum": 1000
+            },
+            "local_Whites": {
+              "type": "number",
+              "minimum": -1000,
+              "maximum": 1000
+            },
+            "local_Blacks": {
+              "type": "number",
+              "minimum": -1000,
+              "maximum": 1000
+            },
+            "local_Temperature": {
+              "type": "number",
+              "minimum": -1000,
+              "maximum": 1000
+            },
+            "local_Tint": {
+              "type": "number",
+              "minimum": -1000,
+              "maximum": 1000
+            },
+            "local_Texture": {
+              "type": "number",
+              "minimum": -1000,
+              "maximum": 1000
+            },
+            "local_Clarity": {
+              "type": "number",
+              "minimum": -1000,
+              "maximum": 1000
+            },
+            "local_Dehaze": {
+              "type": "number",
+              "minimum": -1000,
+              "maximum": 1000
+            },
+            "local_Saturation": {
+              "type": "number",
+              "minimum": -1000,
+              "maximum": 1000
+            },
+            "local_Hue": {
+              "type": "number",
+              "minimum": -1000,
+              "maximum": 1000
+            },
+            "local_Sharpness": {
+              "type": "number",
+              "minimum": -1000,
+              "maximum": 1000
+            },
+            "local_LuminanceNoise": {
+              "type": "number",
+              "minimum": -1000,
+              "maximum": 1000
+            },
+            "local_Moire": {
+              "type": "number",
+              "minimum": -1000,
+              "maximum": 1000
+            },
+            "local_Defringe": {
+              "type": "number",
+              "minimum": -1000,
+              "maximum": 1000
+            },
+            "local_ToningHue": {
+              "type": "number",
+              "minimum": -1000,
+              "maximum": 1000
+            },
+            "local_ToningSaturation": {
+              "type": "number",
+              "minimum": -1000,
+              "maximum": 1000
+            },
+            "local_Amount": {
+              "type": "number",
+              "minimum": -1000,
+              "maximum": 1000
+            },
+            "local_Grain": {
+              "type": "number",
+              "minimum": -1000,
+              "maximum": 1000
+            },
+            "local_RefineSaturation": {
+              "type": "number",
+              "minimum": -1000,
+              "maximum": 1000
+            }
+          },
+          "required": [],
+          "additionalProperties": false,
+          "minProperties": 1
+        },
+        "snapshot": {
+          "type": "boolean",
+          "description": "Override the plugin snapshot preference (off by default). True creates a uniquely named pre-edit snapshot; false skips it."
+        },
+        "expected_settings": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Optional optimistic precondition. Values must match current Develop settings before a write."
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_id",
+        "mask_id",
+        "settings"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "delete_mask",
+    "description": "Delete one exact mask, with optional pre-edit snapshots. For visual decisions use comparison tools or get_photo_preview(mode=auto); filesystem/SDK previews wait up to 10 seconds without export fallback and remain freshness-unverified. Do not move selection or repeat edits to repair a preview. Selects only the requested photo and opens Develop; leaves it selected. UI-dependent operations serialize across clients. Do not interact with Lightroom during the call.",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+        },
+        "mask_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Exact mask ID returned by list_masks for this photo."
+        },
+        "snapshot": {
+          "type": "boolean",
+          "description": "Override the plugin snapshot preference (off by default). True creates a uniquely named pre-edit snapshot; false skips it."
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_id",
+        "mask_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "invert_mask",
+    "description": "Invert one exact mask, with optional pre-edit snapshots. This toggles the mask: never retry blindly. For visual decisions use comparison tools or get_photo_preview(mode=auto); filesystem/SDK previews wait up to 10 seconds without export fallback and remain freshness-unverified. Do not move selection or repeat edits to repair a preview. Selects only the requested photo and opens Develop; leaves it selected. UI-dependent operations serialize across clients. Do not interact with Lightroom during the call.",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+        },
+        "mask_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Exact mask ID returned by list_masks for this photo."
+        },
+        "snapshot": {
+          "type": "boolean",
+          "description": "Override the plugin snapshot preference (off by default). True creates a uniquely named pre-edit snapshot; false skips it."
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_id",
+        "mask_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "open_cleanup_tool",
+    "description": "Open Lightroom's red-eye, pet-eye, heal, clone or content-aware Remove tool. Does not create a correction: returns requires_user_interaction=true; the user must draw/click in Lightroom. Requires Lightroom 14.1+ APIs. Selects only the requested photo and opens Develop; leaves it selected. UI-dependent operations serialize across clients. Do not interact with Lightroom during the call.",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+        },
+        "tool": {
+          "type": "string",
+          "enum": [
+            "red_eye",
+            "pet_eye",
+            "heal",
+            "clone",
+            "heal_patchmatch"
+          ]
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_id",
+        "tool"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "list_cleanup_spots",
+    "description": "List existing Remove/heal/clone spots using Lightroom 14.1+ APIs. Does not enumerate red-eye corrections. Selects only the requested photo and opens Develop; leaves it selected. UI-dependent operations serialize across clients. Do not interact with Lightroom during the call.",
+    "backend": "lightroom",
+    "write": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "get_cleanup_spot",
+    "description": "Inspect one existing cleanup spot, its parameters and type. Save spot as expected_spot for a later edit or delete. Selects only the requested photo and opens Develop; leaves it selected. UI-dependent operations serialize across clients. Do not interact with Lightroom during the call.",
+    "backend": "lightroom",
+    "write": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+        },
+        "spot_index": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_id",
+        "spot_index"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "edit_cleanup_spot",
+    "description": "Move an existing cleanup spot by signed horizontal/vertical SDK units, optionally moving its source area, or change its type to heal/clone. Does not create new strokes or request generative AI. Optional snapshot; inspect the returned spot. Selects only the requested photo and opens Develop; leaves it selected. UI-dependent operations serialize across clients. Do not interact with Lightroom during the call.",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+        },
+        "spot_index": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        },
+        "expected_spot": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Exact spot object returned by get_cleanup_spot. Required to reject stale indices before edits."
+        },
+        "snapshot": {
+          "type": "boolean",
+          "description": "Override the plugin snapshot preference (off by default). True creates a uniquely named pre-edit snapshot; false skips it."
+        },
+        "horizontal": {
+          "type": "number",
+          "minimum": -1000,
+          "maximum": 1000
+        },
+        "vertical": {
+          "type": "number",
+          "minimum": -1000,
+          "maximum": 1000
+        },
+        "move_source": {
+          "type": "boolean"
+        },
+        "spot_type": {
+          "type": "string",
+          "enum": [
+            "heal",
+            "clone"
+          ]
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_id",
+        "spot_index",
+        "expected_spot"
+      ],
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "horizontal"
+          ]
+        },
+        {
+          "required": [
+            "vertical"
+          ]
+        },
+        {
+          "required": [
+            "spot_type"
+          ]
+        }
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "delete_cleanup_spot",
+    "description": "Delete one existing Remove/heal/clone spot after checking expected_spot, with an optional snapshot. Does not delete photos or red-eye corrections. Selects only the requested photo and opens Develop; leaves it selected. UI-dependent operations serialize across clients. Do not interact with Lightroom during the call.",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+        },
+        "spot_index": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        },
+        "expected_spot": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Exact spot object returned by get_cleanup_spot. Required to reject stale indices before edits."
+        },
+        "snapshot": {
+          "type": "boolean",
+          "description": "Override the plugin snapshot preference (off by default). True creates a uniquely named pre-edit snapshot; false skips it."
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_id",
+        "spot_index",
+        "expected_spot"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "set_color_label",
+    "description": "Set red, yellow, green, blue or purple labels on exact photos using Lightroom's current color-label set. color=none clears the label text, including custom labels. Returns verified color and actual label text. Does not change selection.",
+    "backend": "lightroom",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          },
+          "minItems": 1,
+          "maxItems": 1000,
+          "uniqueItems": true
+        },
+        "color": {
+          "type": "string",
+          "enum": [
+            "red",
+            "yellow",
+            "green",
+            "blue",
+            "purple",
+            "none"
+          ]
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_ids",
+        "color"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "apply_photo_decisions",
+    "description": "Plan mixed ratings and flags. dry_run defaults true and returns a stored plan. Ask the user to review the exact plan; only then apply with dry_run=false, job_id and plan_hash, without decisions. Repeated approval never repeats writes. Inspect get_job after timeout.",
+    "backend": "companion",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "decisions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "photo_ref": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096,
+                "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+              },
+              "rating": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 5
+              },
+              "flag": {
+                "type": "string",
+                "enum": [
+                  "pick",
+                  "reject",
+                  "none"
+                ]
+              }
+            },
+            "required": [
+              "photo_ref"
+            ],
+            "additionalProperties": false,
+            "anyOf": [
+              {
+                "required": [
+                  "rating"
+                ]
+              },
+              {
+                "required": [
+                  "flag"
+                ]
+              }
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 1000,
+          "uniqueItems": false
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "allow_partial": {
+          "type": "boolean"
+        },
+        "job_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "plan_hash": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "catalog_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "capture_edit_baseline",
+    "description": "Before editing, save a Lightroom preview and observed Develop state as the fixed initial comparison baseline. Default mode=auto uses filesystem/SDK previews with up to 10 seconds waiting and no export fallback. Every frame is freshness-unverified; legacy fresh mode returns FRESH_PREVIEW_UNAVAILABLE. Returns image content, full observed settings, edit_preferences and comparison_id in one call; reuse these settings rather than fetching them separately. Keep this ID throughout the editing session; do not recapture after each pass. Initial includes existing edits, not a reset original. Private evidence expires after 24 hours; this is not an undo snapshot. No photo or selection changes.",
+    "backend": "companion",
+    "write": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 256,
+          "maximum": 1600
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "fast",
+            "fresh"
+          ]
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "compare_photo_edit",
+    "description": "Preview the current photo once and show labelled Initial / Previous accepted / Current panels. Default mode=auto uses filesystem/SDK previews with a 10-second wait and no export fallback. Cache and SDK frames are freshness-unverified; legacy fresh mode is unavailable. Reuses saved initial/accepted images at the baseline size. Returns candidate_id, accepted_id and changed setting keys. Inspect visible improvements and regressions against the request; setting differences do not measure quality. Call after a meaningful pass, not each slider. Does not accept the candidate, edit photos, or move selection. A new comparison replaces the previous unaccepted candidate.",
+    "backend": "companion",
+    "write": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "comparison_id": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36,
+          "description": "Exact comparison_id returned by capture_edit_baseline; initial state never changes."
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "fast",
+            "fresh"
+          ]
+        }
+      },
+      "required": [
+        "catalog_id",
+        "comparison_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "accept_edit_comparison",
+    "description": "After visually judging a candidate successful, retain that exact candidate as the previous accepted reference for the next pass. Requires candidate_id and expected_accepted_id from compare_photo_edit to reject competing updates. Initial baseline never changes. This only updates private comparison evidence: it does not apply, undo, or verify the photo current state. Repeating acceptance of the same candidate is safe.",
+    "backend": "companion",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "comparison_id": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36,
+          "description": "Exact comparison_id returned by capture_edit_baseline; initial state never changes."
+        },
+        "candidate_id": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36,
+          "description": "Exact saved frame ID returned by the comparison tools."
+        },
+        "expected_accepted_id": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36,
+          "description": "Exact saved frame ID returned by the comparison tools."
+        }
+      },
+      "required": [
+        "catalog_id",
+        "comparison_id",
+        "candidate_id",
+        "expected_accepted_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "create_contact_sheet",
+    "description": "Create one JPEG grid with exact cell-to-photo references. Default preview_mode=auto first reads mapped Lightroom preview files, then races pending SDK thumbnails against Rust filesystem reads. At most five SDK requests are outstanding across sheets and previews, including waiting requests. Each gets up to 10 seconds after admission; other cells progress as slots become free. Successful cells remain available and missing cells are explicit. No export rendering is used. Oversized valid SDK JPEGs are resized locally and cached for reuse. Cached pixels can be stale; modified-after-edit timestamps are only readiness hints. Use auto or fast for cache/SDK previews, always freshness-unverified. Legacy fresh mode returns FRESH_PREVIEW_UNAVAILABLE. Each cell reports source and freshness; matching ICC profiles are preserved without conversion. Pass already resolved photo_refs to keep task scope fixed. use_selection=true captures current selection only for a new task. Continue with returned sheet_id to preserve membership. Use for culling or an overview of edits; inspect larger previews for focus and critical detail. Never infer photo identity from position or filename.",
+    "backend": "companion",
+    "write": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Exact catalog_id returned by lightroom_status. Required on catalog-bound calls."
+        },
+        "photo_refs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "Catalog-scoped photo_ref, local numeric ID as text, absolute native path, or exact filename. Ambiguous filenames/virtual copies are rejected; resolve_photo lists candidates. catalog_id is always required."
+          },
+          "minItems": 1,
+          "maxItems": 10000,
+          "uniqueItems": true
+        },
+        "use_selection": {
+          "type": "boolean"
+        },
+        "sheet_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "page_size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 36
+        },
+        "preview_mode": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "fast",
+            "fresh"
+          ]
+        },
+        "columns": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 6
+        },
+        "show_filenames": {
+          "type": "boolean"
+        },
+        "show_ratings": {
+          "type": "boolean"
+        },
+        "show_flags": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "catalog_id"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  }
+]

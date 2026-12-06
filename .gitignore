@@ -1,0 +1,15 @@
+/target/
+/dist/
+*.log
+.DS_Store
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+.env
+.env.*
+*.sqlite*
+*.db
+**/bridge-home.json
+**/user-preferences.md
+/docs/todos/
