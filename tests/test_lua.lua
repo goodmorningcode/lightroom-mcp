@@ -2469,6 +2469,21 @@ test('ConvertToGrayscale writes repair a flag that disagrees with the profile',f
     local cur=p:getDevelopSettings();active:withWriteAccessDo('x',function()require('Develop').write(p,{ConvertToGrayscale=true,Look=own},'x',cur)end)
     assert(p.settings.Look.Name=='Own Mono')
 end)
+test('a restamped profile version is not a readback difference',function()
+    editPrefs={}
+    local p,q=active.photosById[1],active.photosById[3]
+    p.settings.Look=colorLook();p.settings.Look.Parameters.Version='19.0';p.settings.Look.Parameters.LookTable='A'
+    local apply=q.applyDevelopSettings
+    function q:applyDevelopSettings(s,...)apply(self,s,...);if type(self.settings.Look)=='table' then self.settings.Look.Parameters.Version='19.0.1' end end
+    local r=call('copy_develop_settings',{source_id=ref(1),target_ids=J.array({ref(3)}),snapshot=false})
+    assert(outcome(r,ref(3)).status=='applied' and q.settings.Look.Parameters.Version=='19.0.1' and p.settings.Look.Parameters.Version=='19.0',J.encode(r))
+    -- Any other difference inside the profile still counts.
+    function q:applyDevelopSettings(s,...)apply(self,s,...);self.settings.Look.Parameters.LookTable='B' end
+    p.settings.Exposure2012=(p.settings.Exposure2012 or 0)+.5
+    r=call('copy_develop_settings',{source_id=ref(1),target_ids=J.array({ref(3)}),snapshot=false})
+    assert(outcome(r,ref(3)).status=='uncertain' and outcome(r,ref(3)).error:find('(Look)',1,true),J.encode(r))
+    q.applyDevelopSettings=apply
+end)
 test('non-raw files get the flag only and an honest readback',function()
     editPrefs={}
     local p=active.photosById[1];p.raw.fileFormat='JPG';p.settings.Look=colorLook()

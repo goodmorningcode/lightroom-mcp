@@ -105,6 +105,16 @@ function D.treatmentHolds(s,gray)
     local look=type(s.Look)=='table' and s.Look or {}
     return false,'ConvertToGrayscale='..tostring(s.ConvertToGrayscale)..' Look='..tostring(look.Name)..' Look.ConvertToGrayscale='..tostring(type(look.Parameters)=='table' and look.Parameters.ConvertToGrayscale)
 end
+-- Lightroom restamps a profile's Parameters.Version with its own version when
+-- the profile is written, so that stamp is not part of what was requested.
+local function held(key,got,wanted)
+    if key~='Look' or type(got)~='table' or type(wanted)~='table' or type(got.Parameters)~='table' or type(wanted.Parameters)~='table' then return U.equal(got,wanted) end
+    local g,w=got.Parameters.Version,wanted.Parameters.Version
+    got.Parameters.Version=nil;wanted.Parameters.Version=nil
+    local same=U.equal(got,wanted)
+    got.Parameters.Version=g;wanted.Parameters.Version=w
+    return same
+end
 local function mutate(c,photos,a,prepare,apply,ctx,expectedFor)
     local Tasks=import 'LrTasks'
     local Date=import 'LrDate'
@@ -222,7 +232,7 @@ local function mutate(c,photos,a,prepare,apply,ctx,expectedFor)
                 if readOk then
                     settings[i]=value
                     if row.status=='applied' and prepare then
-                        local differs={};for key,wanted in pairs(prepared[i]) do if not U.equal(value[key],wanted) then differs[#differs+1]=key end end
+                        local differs={};for key,wanted in pairs(prepared[i]) do if not held(key,value[key],wanted) then differs[#differs+1]=key end end
                         table.sort(differs)
                         if #differs>0 then row.status='uncertain';row.error='Develop readback differs from requested values ('..table.concat(differs,', ',1,math.min(#differs,8))..(#differs>8 and ', ...' or '')..'); inspect before retrying' end
                         local gray=prepared[i].ConvertToGrayscale
