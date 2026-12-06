@@ -947,6 +947,9 @@ mod tests {
         }
         let total = start.elapsed() / runs;
         println!("analysis per photo: maths {maths:?}, decode+maths {total:?} (1024x683 preview)");
-        assert!(total.as_millis() < 250);
+        // Unoptimised builds on shared CI runners are several times slower.
+        if !cfg!(debug_assertions) {
+            assert!(total.as_millis() < 250);
+        }
     }
 }

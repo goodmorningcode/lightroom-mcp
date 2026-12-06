@@ -207,7 +207,19 @@ local function md5(text)
     for i=1,#text do local byte=text:byte(i);a=(a*33+byte)%4294967296;b=(b*31+byte*7)%4294967296 end
     return string.format('%08x%08x%08x%08x',a,b,(a+b)%4294967296,(a*3+b)%4294967296)
 end
-local imports={LrPrefs={prefsForPlugin=function()return editPrefs end},LrDate={currentTime=function()return os.time()end},LrApplication=App,LrApplicationView={getCurrentModuleName=function()return moduleName end,switchToModule=function(name)moduleName=name end},LrDevelopController=controller,LrUUID={generateUUID=uuid},LrMD5={digest=md5},LrFileUtils=File,LrPathUtils=Path,LrTasks={pcall=pcall,sleep=function()end,startAsyncTask=function(fn)fn()end},LrStringUtils={lower=string.lower,encodeBase64=function(s)return 'test-base64' end},LrExportSession=exporter}
+-- Like LrTasks.pcall, this may be yielded across; plain pcall cannot in Lua 5.1.
+local function taskPcall(fn,...)
+    local running,isMain=coroutine.running()
+    if not running or isMain then return pcall(fn,...) end -- the test's main thread never yields
+    local co=coroutine.create(fn)
+    local function step(ok,...)
+        if not ok then return false,... end
+        if coroutine.status(co)=='dead' then return true,... end
+        return step(coroutine.resume(co,coroutine.yield(...)))
+    end
+    return step(coroutine.resume(co,...))
+end
+local imports={LrPrefs={prefsForPlugin=function()return editPrefs end},LrDate={currentTime=function()return os.time()end},LrApplication=App,LrApplicationView={getCurrentModuleName=function()return moduleName end,switchToModule=function(name)moduleName=name end},LrDevelopController=controller,LrUUID={generateUUID=uuid},LrMD5={digest=md5},LrFileUtils=File,LrPathUtils=Path,LrTasks={pcall=taskPcall,sleep=function()end,startAsyncTask=function(fn)fn()end},LrStringUtils={lower=string.lower,encodeBase64=function(s)return 'test-base64' end},LrExportSession=exporter}
 _G.import=function(name)return assert(imports[name],'Unmocked SDK import '..name)end
 _G._PLUGIN={path=root..'/plugin/LightroomMCP.lrplugin'}
 local C=require 'Catalog'
@@ -1440,26 +1452,16 @@ test('malformed envelopes cannot block valid or legacy queued requests',function
 end)
 test('running idle worker has no error and start does not duplicate it',function()
     setupMailbox();write(B.root..'/config.json',J.encode({poll_ms=100}))
-    local tasks=imports.LrTasks;local oldStart,oldSleep,oldPcall=tasks.startAsyncTask,tasks.sleep,tasks.pcall
+    local tasks=imports.LrTasks;local oldStart,oldSleep=tasks.startAsyncTask,tasks.sleep
     local worker;local starts=0
     tasks.startAsyncTask=function(fn)starts=starts+1;worker=coroutine.create(fn)end
     tasks.sleep=function()coroutine.yield()end
-    -- Like LrTasks.pcall, this may be yielded across; plain pcall cannot in Lua 5.1.
-    tasks.pcall=function(fn,...)
-        local co=coroutine.create(fn)
-        local function step(ok,...)
-            if not ok then return false,... end
-            if coroutine.status(co)=='dead' then return true,... end
-            return step(coroutine.resume(co,coroutine.yield(...)))
-        end
-        return step(coroutine.resume(co,...))
-    end
     _G.LightroomMCPWorker=nil
     B.start();assert(coroutine.resume(worker))
     assert(_G.LightroomMCPWorker.status=='idle' and _G.LightroomMCPWorker.error==nil)
     B.start();assert(starts==1)
     B.stop();assert(coroutine.resume(worker));assert(coroutine.status(worker)=='dead')
-    tasks.startAsyncTask=oldStart;tasks.sleep=oldSleep;tasks.pcall=oldPcall;_G.LightroomMCPWorker=nil
+    tasks.startAsyncTask=oldStart;tasks.sleep=oldSleep;_G.LightroomMCPWorker=nil
 end)
 test('scheduler overlaps different photos but serializes aliases of one photo',function()
     setupMailbox()
