@@ -42,18 +42,22 @@ pub fn prepare(paths: &Paths) -> Result<()> {
     }
     Ok(())
 }
-pub fn encode(pixels: &image::RgbImage, profile: Option<Vec<u8>>, size: u32) -> Result<Vec<u8>> {
-    let ratio = (size as f64 / pixels.width() as f64)
-        .min(size as f64 / pixels.height() as f64)
+/// Dimensions after fitting the long edge into `size`; never enlarged.
+pub fn fitted(width: u32, height: u32, size: u32) -> (u32, u32) {
+    let ratio = (size as f64 / width as f64)
+        .min(size as f64 / height as f64)
         .min(1.0);
+    (
+        (width as f64 * ratio).round().max(1.0) as u32,
+        (height as f64 * ratio).round().max(1.0) as u32,
+    )
+}
+pub fn encode(pixels: &image::RgbImage, profile: Option<Vec<u8>>, size: u32) -> Result<Vec<u8>> {
+    let (width, height) = fitted(pixels.width(), pixels.height(), size);
     let resized;
-    let pixels = if ratio < 1.0 {
-        resized = image::imageops::resize(
-            pixels,
-            (pixels.width() as f64 * ratio).round().max(1.0) as u32,
-            (pixels.height() as f64 * ratio).round().max(1.0) as u32,
-            image::imageops::FilterType::Triangle,
-        );
+    let pixels = if (width, height) != pixels.dimensions() {
+        resized =
+            image::imageops::resize(pixels, width, height, image::imageops::FilterType::Triangle);
         &resized
     } else {
         pixels
@@ -113,7 +117,7 @@ pub fn load(
         let header = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(&jpeg))?;
         let (w, h) = header.dimensions();
         ensure!(
-            w > 0 && h > 0 && w <= 2000 && h <= 2000,
+            w > 0 && h > 0 && w.max(h) <= size.min(2000),
             "Invalid cached dimensions"
         );
         let mut result = value["result"].take();
@@ -142,11 +146,7 @@ fn persist(root: &Path, key: &str, mut result: Value, mut jpeg: Vec<u8>, size: u
     if width.max(height) > size || jpeg.len() > 3_500_000 {
         let (pixels, profile) = crate::contact_sheet::decode_profiled(&jpeg)?;
         jpeg = encode(&pixels, profile, size)?;
-        let ratio = (size as f64 / width as f64)
-            .min(size as f64 / height as f64)
-            .min(1.0);
-        width = (width as f64 * ratio).round().max(1.0) as u32;
-        height = (height as f64 * ratio).round().max(1.0) as u32;
+        (width, height) = fitted(pixels.width(), pixels.height(), size);
     }
     result["width"] = json!(width);
     result["height"] = json!(height);
@@ -223,13 +223,41 @@ pub fn save_async(root: &Path, catalog: &Value, result: &Value, size: u32, jpeg:
         }
     });
 }
+/// Lightroom can deliver its own thumbnail level (for example 756 px for a 512
+/// request). An inline JPEG whose long edge exceeds `size` is resized with its
+/// ICC profile; a smaller one is kept. Reported width/height follow the pixels.
+fn limit_inline(value: &mut Value, size: u32) -> Result<Vec<u8>> {
+    let data = value["image"]["data"]
+        .as_str()
+        .context("Missing preview data")?;
+    let mut bytes = STANDARD.decode(data)?;
+    let (mut width, mut height) =
+        image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(&bytes))?.dimensions();
+    if width.max(height) > size {
+        let (pixels, profile) = crate::contact_sheet::decode_profiled(&bytes)?;
+        value["sdk_dimensions"] = json!([pixels.width(), pixels.height()]);
+        value["sdk_bytes"] = json!(bytes.len());
+        bytes = encode(&pixels, profile, size)?;
+        (width, height) = fitted(pixels.width(), pixels.height(), size);
+        value["image"]["data"] = json!(STANDARD.encode(&bytes));
+        value["bytes"] = json!(bytes.len());
+    }
+    value["width"] = json!(width);
+    value["height"] = json!(height);
+    Ok(bytes)
+}
 /// Large JPEGs cross the Lua/Rust boundary as private files, not oversized JSON.
 pub async fn response(paths: Paths, catalog: Value, mut value: Value, size: u32) -> Result<Value> {
     let Some(file) = value["image_file"].as_str().map(PathBuf::from) else {
-        if let Some(data) = value["image"]["data"].as_str()
-            && let Ok(bytes) = STANDARD.decode(data)
-        {
-            save_async(&paths.root, &catalog, &value, size, bytes);
+        if value["image"]["data"].is_string() {
+            let permit = slots().clone().acquire_owned().await?;
+            return tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                let bytes = limit_inline(&mut value, size)?;
+                save_async(&paths.root, &catalog, &value, size, bytes);
+                Ok(value)
+            })
+            .await?;
         }
         return Ok(value);
     };
@@ -250,13 +278,11 @@ pub async fn response(paths: Paths, catalog: Value, mut value: Value, size: u32)
             let bytes = std::fs::read(&file)?;
             let (pixels, profile) = crate::contact_sheet::decode_profiled(&bytes)?;
             let jpeg = encode(&pixels, profile, size)?;
-            let ratio = (size as f64 / pixels.width() as f64)
-                .min(size as f64 / pixels.height() as f64)
-                .min(1.0);
+            let (width, height) = fitted(pixels.width(), pixels.height(), size);
             value["sdk_dimensions"] = json!([pixels.width(), pixels.height()]);
             value["sdk_bytes"] = json!(bytes.len());
-            value["width"] = json!((pixels.width() as f64 * ratio).round().max(1.0) as u32);
-            value["height"] = json!((pixels.height() as f64 * ratio).round().max(1.0) as u32);
+            value["width"] = json!(width);
+            value["height"] = json!(height);
             value["bytes"] = json!(jpeg.len());
             value["image"] = json!({"mime_type":"image/jpeg","data":STANDARD.encode(&jpeg)});
             value.as_object_mut().unwrap().remove("image_file");
@@ -376,5 +402,36 @@ mod tests {
         let (p, profile) = crate::contact_sheet::decode_profiled(&jpeg).unwrap();
         assert_eq!(p.dimensions(), (512, 256));
         assert_eq!(profile, Some(icc));
+    }
+    #[tokio::test]
+    async fn inline_previews_never_exceed_the_requested_size() {
+        let t = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            root: t.path().join("state"),
+        };
+        paths.init().unwrap();
+        prepare(&paths).unwrap();
+        let icc = moxcms::ColorProfile::new_adobe_rgb().encode().unwrap();
+        for ((w, h), expected) in [((756, 504), (512, 341)), ((400, 300), (400, 300))] {
+            let input = encode(&image::RgbImage::new(w, h), Some(icc.clone()), 2000).unwrap();
+            let value = json!({"photo_ref":"1","width":w,"height":h,"source":"thumbnail",
+                "image":{"mime_type":"image/jpeg","data":STANDARD.encode(&input)}});
+            let result = response(paths.clone(), json!("cat"), value, 512)
+                .await
+                .unwrap();
+            let out = STANDARD
+                .decode(result["image"]["data"].as_str().unwrap())
+                .unwrap();
+            let (pixels, profile) = crate::contact_sheet::decode_profiled(&out).unwrap();
+            assert_eq!(pixels.dimensions(), expected);
+            assert_eq!(
+                (result["width"].clone(), result["height"].clone()),
+                (json!(expected.0), json!(expected.1))
+            );
+            assert_eq!(profile, Some(icc.clone()));
+            if expected == (w, h) {
+                assert_eq!(out, input);
+            }
+        }
     }
 }

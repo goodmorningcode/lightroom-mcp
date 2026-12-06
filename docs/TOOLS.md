@@ -11,7 +11,7 @@ Lightroom MCP gives your assistant 62 tools. You do not call them yourself; you 
 | `resolve_photo` | Find one exact photo by its file name, path or ID. |
 | `get_photo_metadata` | Read a photo's camera data, location, keywords and develop settings. |
 | `get_develop_settings` | Read the current Develop slider settings for one or more photos. |
-| `get_photo_preview` | Get a JPEG preview of a photo without changing the selection. |
+| `get_photo_preview` | Get a JPEG preview of a photo without changing the selection. Its long edge never exceeds `size`. |
 | `create_contact_sheet` | Make one grid image of several photos so you can compare them. |
 | `analyze_photos` | Measure exposure, focus and near-duplicates for up to 200 photos at once and group them into scenes and edit groups, so one representative per group can be checked and edited. Uses Lightroom previews, no images sent. |
 
@@ -35,7 +35,7 @@ Lightroom MCP gives your assistant 62 tools. You do not call them yourself; you 
 
 | Tool | What it does |
 | --- | --- |
-| `list_develop_presets` | List Lightroom presets and the checkpoints saved by this tool. |
+| `list_develop_presets` | Without arguments, list preset folders with counts. With `folder` and/or `query` (part of a name), list matching presets with their UUID, paged by `limit` and `offset`. |
 | `get_develop_preset` | Show what a preset changes, without applying it. |
 | `compare_develop_presets` | Show the differences between two presets. |
 | `apply_develop_preset` | Apply a chosen preset to photos, with optional snapshots first. |

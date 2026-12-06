@@ -39,7 +39,7 @@ Each write is a named History step. Same-photo writes are sequential. Batches ar
 
 ## Presets
 
-Resolve the exact preset UUID; names collide. `get_develop_preset(include_settings: false)` lists which fields it writes. An explicit zero is a write; an omitted field keeps the earlier value. Look for exposure, white balance, profile, masks, geometry and vignette that would exceed the scope. `availability: not_checked` does not prove an installed profile works.
+List folders first with `list_develop_presets`, then one `folder` or a name `query`. Resolve the exact preset UUID; names collide. `get_develop_preset(include_settings: false)` lists which fields it writes. An explicit zero is a write; an omitted field keeps the earlier value. Look for exposure, white balance, profile, masks, geometry and vignette that would exceed the scope. `availability: not_checked` does not prove an installed profile works.
 
 "Apply this preset" authorizes that application only; "edit these with this preset" includes refinement. If a preset conflicts with an explicit exclusion, do not apply it silently.
 

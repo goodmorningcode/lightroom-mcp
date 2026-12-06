@@ -415,11 +415,36 @@ local function resolve(a)
     end
     U.check(found,'PRESET_NOT_FOUND','No matching Develop preset');return found
 end
+-- No folder or query: folders with counts. Otherwise matching presets, paged;
+-- the default lightroom scope is left out; scope=plugin means not visible in Develop.
 function D.list(a)
-    C.active(a);local out=J.array();for _,e in ipairs(entries()) do out[#out+1]=summary(e) end
+    C.active(a);local all=entries()
+    if a.folder==nil and a.query==nil then
+        local byKey,folders={},J.array()
+        for _,e in ipairs(all) do
+            local key=e.scope..'\0'..e.folder;local f=byKey[key]
+            if not f then f={name=e.folder,count=0,scope=e.scope~='lightroom' and e.scope or nil};byKey[key]=f;folders[#folders+1]=f end
+            f.count=f.count+1
+        end
+        table.sort(folders,function(x,y)if x.name==y.name then return tostring(x.scope)<tostring(y.scope) end;return x.name<y.name end)
+        return {folders=folders,total=#all}
+    end
+    local q=a.query and a.query:lower();local rows={}
+    for _,e in ipairs(all) do
+        if (a.folder==nil or e.folder==a.folder) and (q==nil or e.name:lower():find(q,1,true)) then rows[#rows+1]=e end
+    end
     -- Never invoke yielding SDK methods inside table.sort's C comparator.
-    table.sort(out,function(a,b)if a.folder==b.folder then if a.name==b.name then return tostring(a.uuid)<tostring(b.uuid) end;return a.name<b.name end;return a.folder<b.folder end)
-    return {presets=out}
+    table.sort(rows,function(x,y)if x.folder==y.folder then if x.name==y.name then return tostring(x.uuid)<tostring(y.uuid) end;return x.name<y.name end;return x.folder<y.folder end)
+    local page,meta=U.page(rows,a);local out=J.array()
+    for _,e in ipairs(page) do
+        local r={name=e.name,uuid=e.uuid}
+        if a.folder==nil then r.folder=e.folder end
+        if e.scope~='lightroom' then r.scope=e.scope end
+        out[#out+1]=r
+    end
+    local result={folder=a.folder,presets=out,total=meta.total}
+    if meta.has_more then result.has_more=true end
+    return result
 end
 function D.preset(a)
     C.active(a);local e=resolve(a);local out=summary(e);local settings=e.object:getSetting()

@@ -269,10 +269,10 @@ fn validate_render(mut v: Value, size: u32, fresh: bool) -> Result<RenderedFrame
     );
     let bytes = STANDARD.decode(encoded)?;
     let (image, profile) = contact_sheet::decode_profiled(&bytes)?;
-    let max_edge = if verified { size } else { 2000 };
+    // The bridge limits every preview to the requested size before it gets here.
     ensure!(
-        image.width() <= max_edge
-            && image.height() <= max_edge
+        image.width() <= size
+            && image.height() <= size
             && v["width"] == image.width()
             && v["height"] == image.height(),
         "Comparison dimensions mismatch"
@@ -674,8 +674,9 @@ mod tests {
             "width":200, "height":100, "settings":{"Exposure2012":0.5},
             "image":{"mime_type":"image/jpeg", "data":STANDARD.encode(jpeg([150,80,30]))}
         });
-        // SDK dimensions may exceed the requested edge; our global bound still applies.
-        let thumb = validate_render(response.clone(), 128, false).unwrap().frame;
+        // The bridge limits every preview to the requested edge; a larger one is rejected.
+        assert!(validate_render(response.clone(), 128, false).is_err());
+        let thumb = validate_render(response.clone(), 256, false).unwrap().frame;
         assert_eq!(thumb.source, "thumbnail");
         assert_eq!(thumb.freshness, "unverified");
         assert!(validate_render(response.clone(), 1024, true).is_err());

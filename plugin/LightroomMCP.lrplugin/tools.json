@@ -2324,7 +2324,7 @@
   },
   {
     "name": "list_develop_presets",
-    "description": "Lightroom presets and plugin checkpoints.",
+    "description": "Without arguments: preset folders with counts. With folder and/or query (name substring): presets with uuid.",
     "backend": "lightroom",
     "write": false,
     "inputSchema": {
@@ -2332,6 +2332,22 @@
       "properties": {
         "catalog_id": {
           "type": "string"
+        },
+        "folder": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
         }
       },
       "required": [
@@ -2346,6 +2362,26 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096
+        },
+        "folder": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
         }
       },
       "required": [

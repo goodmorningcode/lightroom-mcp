@@ -1001,7 +1001,12 @@ test('copy subset leaves other settings unchanged',function()
 end)
 test('explicit snapshots get unique names',function()local a=call('create_snapshot',{photo_id=ref(),name='Checkpoint'});local b=call('create_snapshot',{photo_id=ref(),name='Checkpoint'});assert(a.name~=b.name)end)
 test('preset list/read/apply',function()
-    local r=call('list_develop_presets',{});assert(#r.presets==1)
+    local r=call('list_develop_presets',{});assert(r.presets==nil and r.total==1 and #r.folders==1)
+    assert(r.folders[1].name=='User presets' and r.folders[1].count==1 and r.folders[1].scope==nil)
+    r=call('list_develop_presets',{folder='User presets'})
+    assert(#r.presets==1 and r.presets[1].folder==nil and r.presets[1].scope==nil and r.presets[1].visible_in_develop==nil and r.has_more==nil)
+    r=call('list_develop_presets',{query='natu'});assert(#r.presets==1 and r.presets[1].folder=='User presets')
+    r=call('list_develop_presets',{query='none'});assert(r.total==0 and (r.presets==nil or #r.presets==0))
     assert(call('get_develop_preset',{preset_uuid=presets[1].uuid}).settings.Exposure2012==.5)
     call('apply_develop_preset',{preset_name='Natural',photo_ids=J.array({ref(2)})});assert(active.photosById[2].settings.Exposure2012==.5)
 end)
@@ -1032,9 +1037,30 @@ test('preset lists keep deterministic order after SDK enumeration',function()
     presets[3]=preset('Alpha','lightroom',{})
     presets[4]=preset('Alpha','lightroom',{})
     pluginPresets[1]=preset('Checkpoint','plugin',{})
-    local rows=call('list_develop_presets',{}).presets
-    assert(#rows==5 and rows[1].scope=='plugin' and rows[2].name=='Alpha' and rows[3].name=='Alpha')
-    assert(rows[2].uuid<rows[3].uuid and rows[4].name=='Natural' and rows[5].name=='Zebra')
+    local f=call('list_develop_presets',{}).folders
+    assert(#f==2 and f[1].name=='Plugin Develop Presets' and f[1].scope=='plugin' and f[2].count==4)
+    local r=call('list_develop_presets',{query='P',limit=2})
+    local rows=r.presets
+    assert(r.total==3 and r.has_more==true and rows[1].scope=='plugin' and rows[1].visible_in_develop==nil and rows[2].name=='Alpha')
+    rows=call('list_develop_presets',{folder='User presets'}).presets
+    assert(#rows==4 and rows[1].name=='Alpha' and rows[2].name=='Alpha' and rows[1].uuid<rows[2].uuid and rows[3].name=='Natural' and rows[4].name=='Zebra')
+end)
+test('preset list results stay within their size budgets',function()
+    local saved=App.developPresetFolders;local folders={}
+    for i=1,100 do
+        local list={};for j=1,7 do list[j]=preset('Preset '..i..'-'..j,'lightroom',{}) end
+        local name='Style folder '..i
+        folders[i]={getName=function()return name end,getDevelopPresets=function()return list end}
+    end
+    local thirty={};for j=1,30 do thirty[j]=preset('Example preset name '..j,'lightroom',{}) end
+    folders[101]={getName=function()return 'Thirty presets'end,getDevelopPresets=function()return thirty end}
+    App.developPresetFolders=function()local out={};for i=1,100 do out[i]=folders[i] end;return out end
+    local all=#J.encode(call('list_develop_presets',{}))
+    App.developPresetFolders=function()return folders end
+    local one=#J.encode(call('list_develop_presets',{folder='Thirty presets'}))
+    App.developPresetFolders=saved
+    print(('preset list bytes: folders100=%d folder30=%d'):format(all,one))
+    assert(all<4096 and one<2560,all..' '..one)
 end)
 test('plugin checkpoint creation and scope-aware application',function()
     local p=call('create_develop_preset',{photo_id=ref(),preset_name='Checkpoint',settings=J.array({'Exposure2012','ToneCurvePV2012'})})
@@ -2163,9 +2189,14 @@ test('virtual copies select briefly and restore source, selection and active pho
     local p=active.photosById;local made=0
     active.sources={'folder-A'};active.kAllPhotos='all'
     function active:getActiveSources()return self.sources end
+    function active:getFolderByPath(path)return {folder=path}end
+    local loading=0;local oldSources=active.setActiveSources
+    -- A newly shown source ignores the first selection requests while it loads.
+    function active:setActiveSources(sources)self.sources=sources;loading=2 end
     function active:setSelectedPhotos(target,others)
-        -- Photo 3 is outside the current source until All Photographs is shown.
-        local ok=true;for _,x in ipairs(others)do if x==p[3] and self.sources[1]~='all' then ok=false end end
+        if loading>0 then loading=loading-1;return end
+        -- Photo 3 is outside the current source until its folder is shown.
+        local ok=true;for _,x in ipairs(others)do if x==p[3] and self.sources[1]=='folder-A' then ok=false end end
         if ok then self.target=target;self.selected=others end
     end
     function active:createVirtualCopies(name)
@@ -2183,6 +2214,7 @@ test('virtual copies select briefly and restore source, selection and active pho
     rejects(function()call('create_virtual_copy',{photo_ids=J.array({ref(1)})})end,'simulated failure')
     assert(active.target==p[2] and active.selected[1]==p[2])
     local _,resources=X.prepare('create_virtual_copy',args({photo_ids=J.array({ref(1)})}));assert(resources.write and resources.global)
+    active.setActiveSources=oldSources
 end)
 test('preview benchmark times SDK callbacks without a cache race or selection change',function()
     local date,tasks=imports.LrDate,imports.LrTasks;local oldTime,oldSleep=date.currentTime,tasks.sleep
