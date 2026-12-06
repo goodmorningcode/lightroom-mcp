@@ -248,6 +248,41 @@ mod tests {
         );
         assert_eq!(j.plan_hash, crate::jobs::digest(&j.plan));
     }
+    #[test]
+    fn review_shows_grouped_changes_not_per_photo_rows() {
+        let rows = (1..=37)
+            .map(|i| json!({"input_index":1,"input":i.to_string(),"photo_ref":i.to_string(),"status":"planned",
+                "before":{"rating":0,"flag":0},"after":{"rating":3,"flag":0},"fields":{"rating":true,"flag":false}}))
+            .collect::<Vec<_>>();
+        let photos = (1..=37).map(|i| i.to_string()).collect::<Vec<_>>();
+        let plan = json!({"catalog_id":"c","allow_partial":false,"items":rows,"unique":rows,
+            "changes":[{"photos":photos,"status":"planned","before":{"rating":0,"flag":0},"after":{"rating":3,"flag":0}}]});
+        let job = Job {
+            id: "test".into(),
+            kind: "photo_decisions".into(),
+            state: "awaiting_approval".into(),
+            created_at: 0,
+            plan_hash: crate::jobs::digest(&plan),
+            plan,
+            approved: false,
+            account_id: None,
+            platform_binding: None,
+            items: vec![],
+            error: None,
+            result: None,
+        };
+        let public = job.public();
+        assert_eq!(
+            public["plan"]["changes"][0]["photos"]
+                .as_array()
+                .unwrap()
+                .len(),
+            37
+        );
+        assert!(public["plan"].get("items").is_none() && public.get("items").is_none());
+        assert_eq!(public["plan_hash"], crate::jobs::digest(&job.plan));
+        assert!(serde_json::to_vec(&public).unwrap().len() < 600);
+    }
     #[tokio::test]
     async fn approval_is_bound_to_plan_and_never_requeues_completed_decisions() {
         let dir = tempfile::tempdir().unwrap();

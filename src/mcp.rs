@@ -20,7 +20,6 @@ fn definition(v: &contracts::Tool) -> Tool {
         v.description.clone(),
         v.input.as_object().unwrap().clone(),
     );
-    t.output_schema = Some(std::sync::Arc::new(v.output.as_object().unwrap().clone()));
     t.annotations =
         Some(serde_json::from_value(v.annotations.clone()).expect("generated annotations"));
     t
@@ -91,4 +90,26 @@ pub async fn run(paths: Paths) -> Result<()> {
     let service = Mcp { paths }.serve(rmcp::transport::stdio()).await?;
     service.waiting().await?;
     Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Definitions are sent to the model on every turn; keep them from growing back.
+    #[test]
+    fn tools_list_payload_stays_small() {
+        let tools = contracts::tools().iter().map(definition).collect();
+        let payload = serde_json::to_vec(&ListToolsResult {
+            tools,
+            ..Default::default()
+        })
+        .unwrap();
+        if let Ok(path) = std::env::var("LIGHTROOM_MCP_TOOLS_LIST_DUMP") {
+            std::fs::write(path, &payload).unwrap();
+        }
+        assert!(
+            payload.len() <= 58 * 1024,
+            "tools/list is {} bytes",
+            payload.len()
+        );
+    }
 }

@@ -19,7 +19,7 @@ Lightroom MCP gives your assistant 62 tools. You do not call them yourself; you 
 
 | Tool | What it does |
 | --- | --- |
-| `set_develop_settings` | Change Develop sliders on one photo or many, including Color Grading, B&W mix, Calibration and lens corrections, then check each result. |
+| `set_develop_settings` | Change Develop sliders on one photo or many, including Color Grading, B&W mix, Calibration and lens corrections, then check each result. One group of photos can get the same settings with per-photo exposure offsets, and `relative` adds to the current values. |
 | `apply_look` | Apply one of ten built-in looks (curves, colour, grain) at a chosen strength, leaving exposure, white balance and basic tone as they are. |
 | `apply_auto_adjustments` | Apply Lightroom's Auto tone and/or Auto white balance to photos without changing your selection. |
 | `copy_develop_settings` | Copy develop settings from one photo to others, all or chosen ones. |
@@ -71,7 +71,7 @@ Lightroom MCP gives your assistant 62 tools. You do not call them yourself; you 
 | `set_rating` | Give a photo 1 to 5 stars, or 0 to clear its stars. |
 | `set_flag` | Mark photos as picked, rejected or unflagged. |
 | `set_color_label` | Set or clear a red, yellow, green, blue or purple label. |
-| `apply_photo_decisions` | Plan ratings and flags for many photos, then apply them after review. |
+| `apply_photo_decisions` | Plan ratings and flags for many photos (one decision can cover a group), then apply them after review. |
 | `set_metadata` | Edit caption, credit, contact, rights and workflow text. Blank clears a field. |
 | `set_location` | Edit location text such as city, state and country. Blank clears a field. |
 | `set_gps` | Set a photo's GPS coordinates, keeping its altitude unless you change it. |

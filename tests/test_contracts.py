@@ -28,9 +28,27 @@ def test_single_source_is_reproducible():
 @pytest.mark.parametrize('tool', TOOLS, ids=lambda t: t['name'])
 def test_all_schemas_are_valid(tool):
     Draft202012Validator.check_schema(tool['inputSchema'])
-    Draft202012Validator.check_schema(tool['outputSchema'])
+    Draft202012Validator.check_schema(tool['validation'])
     assert tool['inputSchema']['additionalProperties'] is False
-    assert tool['annotations']['readOnlyHint'] == (not tool['write'])
+    assert tool['validation']['additionalProperties'] is False
+    assert tool['annotations'] == {'readOnlyHint': not tool['write'], 'destructiveHint': tool['annotations']['destructiveHint']}
+    assert 'outputSchema' not in tool
+
+
+def test_wire_schemas_leave_out_validation_only_keywords():
+    def walk(schema, top):
+        assert not {'minLength', 'maxLength', 'uniqueItems', 'not'} & set(schema)
+        assert top or 'additionalProperties' not in schema or schema['additionalProperties'] is not False
+        for value in schema.get('properties', {}).values():
+            walk(value, False)
+        for value in schema.get('anyOf', []):
+            walk(value, False)
+        if 'items' in schema:
+            walk(schema['items'], False)
+    for tool in TOOLS:
+        walk(tool['inputSchema'], True)
+    # The Develop key list appears once.
+    assert sum(json.dumps(t['inputSchema']).count('HueAdjustment<C>') for t in TOOLS) == 1
 
 
 def test_only_implemented_schema_keywords_are_emitted():
@@ -49,7 +67,7 @@ def test_only_implemented_schema_keywords_are_emitted():
             walk(schema['items'])
     for tool in TOOLS:
         walk(tool['inputSchema'])
-        walk(tool['outputSchema'])
+        walk(tool['validation'])
 
 
 def representative(schema):
@@ -78,17 +96,34 @@ def test_each_develop_key_has_a_valid_typed_value(key):
     assert list(Draft202012Validator(DEVELOP).iter_errors({key: wrong}))
 
 
+# Value checks of settings live in code (contracts.rs, Validate.lua) against develop.json.
+@pytest.mark.parametrize('settings', [{'Exposure2012': True}, {'Exposure2012': 6}, {'Unknown': 1},
+                                      {'Temperature': 500}, {'LensProfileEnable': .5}])
+def test_invalid_develop_values(settings):
+    assert list(Draft202012Validator(DEVELOP).iter_errors(settings))
+
+
 @pytest.mark.parametrize('args', [
-    {'catalog_id': 'c', 'photo_id': 'c:1', 'settings': {'Exposure2012': True}},
-    {'catalog_id': 'c', 'photo_id': 'c:1', 'settings': {'Exposure2012': 6}},
     {'catalog_id': 'c', 'photo_id': 'c:1', 'settings': {}},
-    {'catalog_id': 'c', 'photo_id': 'c:1', 'settings': {'Unknown': 1}},
-    {'catalog_id': 'c', 'photo_id': 'c:1', 'settings': {'Temperature': 500}},
-    {'catalog_id': 'c', 'photo_id': 'c:1', 'settings': {'LensProfileEnable': .5}},
     {'photo_id': 'c:1', 'settings': {'Exposure2012': 1}},
+    {'catalog_id': 'c', 'photo_id': 'c:1', 'settings': {'Exposure2012': 1}, 'edits': [{'photo_ref': '1', 'settings': {'Exposure2012': 1}}]},
+    {'catalog_id': 'c', 'edits': [{'photo_ref': '1', 'photo_ids': ['2'], 'settings': {'Exposure2012': 1}}]},
+    {'catalog_id': 'c', 'edits': [{'settings': {'Exposure2012': 1}}]},
+    {'catalog_id': 'c', 'edits': [{'photo_ids': ['1'], 'settings': {'Exposure2012': 1}}], 'relative': True},
 ])
 def test_invalid_edit_inputs(args):
-    assert list(Draft202012Validator(BY_NAME['set_develop_settings']['inputSchema']).iter_errors(args))
+    assert list(Draft202012Validator(BY_NAME['set_develop_settings']['validation']).iter_errors(args))
+
+
+def test_group_edit_and_decision_shapes():
+    edit = Draft202012Validator(BY_NAME['set_develop_settings']['validation'])
+    edit.validate({'catalog_id': 'c', 'edits': [{'photo_ids': ['4127', '4130'], 'settings': {'Exposure2012': .4},
+                                                  'exposure_offsets': {'4127': .3}},
+                                                 {'photo_ref': '4131', 'relative': True, 'settings': {'Contrast2012': -5}}]})
+    decide = Draft202012Validator(BY_NAME['apply_photo_decisions']['validation'])
+    decide.validate({'catalog_id': 'c', 'decisions': [{'photo_ids': ['1', '2'], 'rating': 3}, {'photo_ref': '3', 'flag': 'pick'}]})
+    for bad in [{'photo_ids': ['1'], 'photo_ref': '2', 'rating': 3}, {'rating': 3}, {'photo_ids': ['1']}]:
+        assert list(decide.iter_errors({'catalog_id': 'c', 'decisions': [bad]}))
 
 
 def test_no_remote_approval_credentials_shell_or_arbitrary_url_tools():
@@ -112,7 +147,7 @@ def test_recursive_import_contract_defaults_and_ownership():
     assert t['backend']=='companion'
     assert 'recursive' in t['inputSchema']['properties']
     assert 'files' not in t['inputSchema']['properties']
-    Draft202012Validator(t['inputSchema']).validate({'catalog_id':'c','source_path':'C:\\Photos','recursive':False})
+    Draft202012Validator(t['validation']).validate({'catalog_id':'c','source_path':'C:\\Photos','recursive':False})
 
 
 def test_all_requested_iptc_fields_are_available_for_editing():
@@ -144,7 +179,7 @@ def test_resolver_is_read_only_and_does_not_allow_ambiguous_write_switch():
 ])
 def test_mask_and_cleanup_contracts_reject_unsafe_inputs(name, extra):
     arguments = {'catalog_id': 'c', 'photo_id': '1', **extra}
-    assert list(Draft202012Validator(BY_NAME[name]['inputSchema']).iter_errors(arguments))
+    assert list(Draft202012Validator(BY_NAME[name]['validation']).iter_errors(arguments))
 
 
 def test_original_exif_field_coverage_in_adapter():
@@ -156,7 +191,7 @@ def test_original_exif_field_coverage_in_adapter():
 
 def test_preview_modes_are_explicit_and_reject_unknown_modes():
     for tool, key in [('get_photo_preview', 'mode'), ('create_contact_sheet', 'preview_mode')]:
-        schema = BY_NAME[tool]['inputSchema']
+        schema = BY_NAME[tool]['validation']
         base = {'catalog_id': 'c', **({'photo_id': 'c:1'} if tool == 'get_photo_preview' else {'photo_refs': ['c:1']})}
         validator = Draft202012Validator(schema)
         validator.validate(base)
@@ -166,11 +201,11 @@ def test_preview_modes_are_explicit_and_reject_unknown_modes():
 
 
 def test_comparisons_bind_baseline_and_acceptance_without_caller_paths():
-    capture = Draft202012Validator(BY_NAME['capture_edit_baseline']['inputSchema'])
+    capture = Draft202012Validator(BY_NAME['capture_edit_baseline']['validation'])
     capture.validate({'catalog_id': 'c', 'photo_id': 'c:1', 'size': 1024})
     for size in [255, 1601, True]:
         assert list(capture.iter_errors({'catalog_id': 'c', 'photo_id': 'c:1', 'size': size}))
-    compare = Draft202012Validator(BY_NAME['compare_photo_edit']['inputSchema'])
+    compare = Draft202012Validator(BY_NAME['compare_photo_edit']['validation'])
     args = {'catalog_id': 'c', 'comparison_id': '12345678-1234-1234-1234-123456789abc'}
     compare.validate(args)
     for mode in ['auto', 'fast', 'fresh']:
@@ -180,6 +215,6 @@ def test_comparisons_bind_baseline_and_acceptance_without_caller_paths():
     assert list(capture.iter_errors({'catalog_id': 'c', 'photo_id': 'c:1', 'mode': 'cached'}))
     for key in ['photo_id', 'size', 'destination', 'initial', 'settings']:
         assert list(compare.iter_errors({**args, key: 'injected'}))
-    accept = Draft202012Validator(BY_NAME['accept_edit_comparison']['inputSchema'])
+    accept = Draft202012Validator(BY_NAME['accept_edit_comparison']['validation'])
     assert list(accept.iter_errors(args))
     accept.validate({**args, 'candidate_id': args['comparison_id'], 'expected_accepted_id': args['comparison_id']})

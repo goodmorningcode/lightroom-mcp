@@ -8,10 +8,11 @@ pub struct Tool {
     pub description: String,
     pub backend: String,
     pub write: bool,
+    /// The schema clients see: validation-only keywords are left out.
     #[serde(rename = "inputSchema")]
     pub input: Value,
-    #[serde(rename = "outputSchema")]
-    pub output: Value,
+    /// The full schema every call is checked against.
+    pub validation: Value,
     pub annotations: Value,
 }
 pub fn tools() -> &'static [Tool] {
@@ -29,7 +30,7 @@ pub fn get(name: &str) -> Result<&'static Tool> {
 }
 pub fn validate(name: &str, args: &Value) -> Result<&'static Tool> {
     let tool = get(name)?;
-    schema(&tool.input, args, "arguments", 0)?;
+    schema(&tool.validation, args, "arguments", 0)?;
     for key in ["photo_id", "source_id"] {
         if let Some(v) = args.get(key) {
             reference(v, args)?;
@@ -46,11 +47,42 @@ pub fn validate(name: &str, args: &Value) -> Result<&'static Tool> {
         bail!("altitude and clear_altitude cannot be combined");
     }
     if name == "set_develop_settings" {
-        curves(&args["settings"])?;
+        if args.get("settings").is_some() {
+            develop(&args["settings"], args["relative"] == true, "settings")?;
+        }
         if let Some(edits) = args["edits"].as_array() {
-            for edit in edits {
-                reference(&edit["photo_ref"], args)?;
-                curves(&edit["settings"])?;
+            let mut seen = std::collections::HashSet::new();
+            for (i, edit) in edits.iter().enumerate() {
+                let refs = match edit["photo_ids"].as_array() {
+                    Some(ids) => ids.iter().collect::<Vec<_>>(),
+                    None => vec![&edit["photo_ref"]],
+                };
+                for r in &refs {
+                    reference(r, args)?;
+                    ensure!(
+                        seen.insert(r.as_str().unwrap_or_default()),
+                        "Photo {} appears more than once in edits",
+                        r.as_str().unwrap_or_default()
+                    );
+                }
+                ensure!(seen.len() <= 1000, "edits name more than 1000 photos");
+                develop(
+                    &edit["settings"],
+                    edit["relative"] == true,
+                    &format!("edits[{i}].settings"),
+                )?;
+                if let Some(offsets) = edit["exposure_offsets"].as_object() {
+                    for (key, stops) in offsets {
+                        ensure!(
+                            refs.iter().any(|r| r.as_str() == Some(key.as_str())),
+                            "edits[{i}].exposure_offsets: {key} is not in this item's photo list"
+                        );
+                        ensure!(
+                            stops.as_f64().is_some_and(|s| (-5.0..=5.0).contains(&s)),
+                            "edits[{i}].exposure_offsets.{key} must be a number -5..5"
+                        );
+                    }
+                }
             }
         }
     }
@@ -211,6 +243,100 @@ pub fn schema(s: &Value, v: &Value, path: &str, depth: usize) -> Result<()> {
     }
     Ok(())
 }
+fn develop_keys() -> &'static serde_json::Map<String, Value> {
+    static KEYS: OnceLock<serde_json::Map<String, Value>> = OnceLock::new();
+    KEYS.get_or_init(|| {
+        let v: Value =
+            serde_json::from_str(include_str!("../plugin/LightroomMCP.lrplugin/develop.json"))
+                .expect("embedded Develop contract is invalid");
+        v["properties"].as_object().expect("Develop keys").clone()
+    })
+}
+/// Valid values of one Develop key in words, e.g. "number -5..5".
+pub fn describe(def: &Value) -> String {
+    if let Some(branches) = def["anyOf"].as_array() {
+        return branches
+            .iter()
+            .map(describe)
+            .collect::<Vec<_>>()
+            .join(" or ");
+    }
+    let n = |k: &str| def[k].as_f64().map_or(String::new(), |v| v.to_string());
+    match def["type"].as_str().unwrap_or_default() {
+        t @ ("number" | "integer") => format!("{t} {}..{}", n("minimum"), n("maximum")),
+        "array" => "flat x,y list of 0..255 with 2-32 points".into(),
+        "string" => "text".into(),
+        t => t.into(),
+    }
+}
+/// Closest known key, for "did you mean" hints.
+pub fn nearest<'a>(key: &str, keys: impl Iterator<Item = &'a String>) -> Option<&'a String> {
+    let lower = key.to_lowercase();
+    let distance = |a: &str, b: &str| {
+        let b: Vec<char> = b.chars().collect();
+        let mut row: Vec<usize> = (0..=b.len()).collect();
+        for (i, ca) in a.chars().enumerate() {
+            let mut prev = row[0];
+            row[0] = i + 1;
+            for j in 0..b.len() {
+                let cur = row[j + 1];
+                row[j + 1] = (prev + usize::from(ca != b[j]))
+                    .min(row[j] + 1)
+                    .min(cur + 1);
+                prev = cur;
+            }
+        }
+        row[b.len()]
+    };
+    keys.map(|k| {
+        let candidate = k.to_lowercase();
+        let score = if candidate.starts_with(&lower) || lower.starts_with(&candidate) {
+            0
+        } else {
+            distance(&lower, &candidate)
+        };
+        (score, k)
+    })
+    .filter(|(score, k)| *score <= k.len() / 2)
+    .min_by_key(|(score, k)| (*score, k.len()))
+    .map(|(_, k)| k)
+}
+/// Develop settings: known keys, typed values in range. Relative values are
+/// deltas on numeric keys and are clamped by the plugin.
+pub fn develop(settings: &Value, relative: bool, path: &str) -> Result<()> {
+    let o = settings
+        .as_object()
+        .ok_or_else(|| anyhow::anyhow!("{path} must be an object"))?;
+    ensure!(!o.is_empty(), "{path} is empty");
+    let keys = develop_keys();
+    for (key, value) in o {
+        let Some(def) = keys.get(key) else {
+            match nearest(key, keys.keys()) {
+                Some(hint) => bail!("Unknown field {path}.{key}; did you mean {hint}?"),
+                None => bail!("Unknown field {path}.{key}: not a Develop key"),
+            }
+        };
+        if relative {
+            let numeric = def["anyOf"].is_array()
+                || matches!(def["type"].as_str(), Some("number" | "integer"));
+            ensure!(
+                numeric,
+                "{path}.{key}: relative writes take numeric keys only; {key} is {}",
+                describe(def)
+            );
+            ensure!(
+                value.as_f64().is_some_and(f64::is_finite),
+                "{path}.{key}: relative value must be a number"
+            );
+        } else if schema(def, value, key, 0).is_err() {
+            bail!("{path}.{key} must be {}", describe(def));
+        }
+    }
+    if !relative {
+        curves(settings)?;
+    }
+    Ok(())
+}
 pub fn curves(settings: &Value) -> Result<()> {
     if let Some(o) = settings.as_object() {
         for (k, v) in o {
@@ -355,6 +481,74 @@ mod tests {
                 &json!({"catalog_id":"c","photo_id":42})
             )
             .is_err()
+        );
+    }
+    #[test]
+    fn develop_settings_name_the_key_and_its_range() {
+        let base = json!({"catalog_id":"c","photo_id":"c:1"});
+        let error = |settings: Value| {
+            let mut a = base.clone();
+            a["settings"] = settings;
+            validate("set_develop_settings", &a)
+                .err()
+                .map(|e| e.to_string())
+                .unwrap_or_default()
+        };
+        assert!(error(json!({"Exposure2012":6})).contains("Exposure2012 must be number -5..5"));
+        assert!(error(json!({"Exposur2012":1})).contains("did you mean Exposure2012"));
+        assert!(error(json!({"exposure":1})).contains("did you mean Exposure2012"));
+        assert!(error(json!({"Temperature":500})).contains("1000..50000"));
+        assert!(error(json!({"Exposure2012":0.5})).is_empty());
+        let mut a = base.clone();
+        a["settings"] = json!({"Temperature":500,"Exposure2012":-7});
+        a["relative"] = json!(true);
+        assert!(validate("set_develop_settings", &a).is_ok());
+        a["settings"] = json!({"WhiteBalance":"Auto"});
+        let e = validate("set_develop_settings", &a)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            e.contains("numeric keys only") && e.contains("WhiteBalance"),
+            "{e}"
+        );
+    }
+    #[test]
+    fn group_edits_take_one_photo_list_each_and_name_duplicates() {
+        let mut a = json!({"catalog_id":"c","edits":[
+            {"photo_ids":["4127","4130"],"settings":{"Contrast2012":10},"exposure_offsets":{"4127":0.3}},
+            {"photo_ref":"4131","settings":{"Exposure2012":0.2},"relative":true}]});
+        assert!(validate("set_develop_settings", &a).is_ok());
+        a["edits"][1]["photo_ref"] = json!("4130");
+        let e = validate("set_develop_settings", &a)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains("4130") && e.contains("more than once"), "{e}");
+        a["edits"][1]["photo_ref"] = json!("4131");
+        a["edits"][0]["exposure_offsets"] = json!({"4131":0.3});
+        assert!(validate("set_develop_settings", &a).is_err());
+        a["edits"][0]["exposure_offsets"] = json!({"4127":6});
+        assert!(validate("set_develop_settings", &a).is_err());
+        a["edits"][0]["exposure_offsets"] = json!({"4127":0.3});
+        a["edits"][0]["photo_ref"] = json!("4132");
+        assert!(
+            validate("set_develop_settings", &a).is_err(),
+            "photo_ref and photo_ids together"
+        );
+        a["edits"][0].as_object_mut().unwrap().remove("photo_ref");
+        a["edits"][0].as_object_mut().unwrap().remove("photo_ids");
+        assert!(validate("set_develop_settings", &a).is_err(), "neither");
+        let many = (1..=1001).map(|i| json!(i.to_string())).collect::<Vec<_>>();
+        let a = json!({"catalog_id":"c","edits":[
+            {"photo_ids":many[..600],"settings":{"Exposure2012":0.1}},
+            {"photo_ids":many[600..],"settings":{"Exposure2012":0.1}}]});
+        assert!(
+            validate("set_develop_settings", &a)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("1000")
         );
     }
     #[test]

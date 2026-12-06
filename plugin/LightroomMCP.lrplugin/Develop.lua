@@ -84,17 +84,15 @@ local function mutate(c,photos,a,prepare,apply,ctx,expectedFor)
     local snapshots=Preferences.snapshot(a)
     local initial={}
     local function expected(p)return expectedFor and expectedFor(p) or a.expected_settings end
-    local singleFast=#allPhotos==1 and not automatic and not expected(allPhotos[1]) and not snapshots
-    local singlePrepared,singleCurrent
+    -- The preflight read and prepared values are reused by the chunk below, so each
+    -- photo is read once before writing (relative values resolve from this read).
+    local preflight={}
     for _,p in ipairs(allPhotos) do
         local ok,err=Tasks.pcall(function()
             local current=(prepare or automatic or expected(p)) and read(p)
             U.expect(current,expected(p))
             if automatic then initial[p]=current end
-            if prepare then
-                local value=measure('validate_prepare',prepare,current,p)
-                if singleFast then singlePrepared,singleCurrent=value,current end
-            end
+            if prepare then preflight[p]={measure('validate_prepare',prepare,current,p),current} end
         end)
         if ok then photos[#photos+1]=p
         elseif not a.allow_partial then error(err,0)
@@ -114,7 +112,8 @@ local function mutate(c,photos,a,prepare,apply,ctx,expectedFor)
         local rows,prepared,before=J.array(),{},{}
         local ok,err=Tasks.pcall(function()
             for i=first,last do
-                if singleFast then prepared[i]=singlePrepared or {};before[i]=singleCurrent
+                local hit=preflight[photos[i]]
+                if hit then prepared[i]=hit[1] or {};before[i]=hit[2];preflight[photos[i]]=nil
                 else
                     local current=(prepare or expected(photos[i])) and read(photos[i])
                     before[i]=current or nil
@@ -246,7 +245,7 @@ local MASK_LISTS={'MaskGroupBasedCorrections','PaintBasedCorrections','GradientB
 -- Present on unedited photos (as-shot white balance, import lens defaults).
 local NOT_EDITS={Temperature=true,Tint=true,LensProfileEnable=true,AutoLateralCA=true}
 function D.compact(s)
-    typed=typed or J.decode(U.read(Path.child(_PLUGIN.path,'develop.json'))).properties
+    typed=typed or V.typed()
     local values,edited={},false;local mono=s.ConvertToGrayscale==true
     for key,def in pairs(typed) do
         local v=s[key]
@@ -305,21 +304,82 @@ function D.get(a)
     end
     return result
 end
+-- edits items name one photo (photo_ref) or a group (photo_ids) with the same
+-- settings. Returns one entry per photo in input order; checks the item shape,
+-- exposure_offsets keys (written as in the item's photo list) and the 1000 limit.
+function D.expand(edits)
+    local flat=J.array()
+    for i,edit in ipairs(edits) do
+        U.check((edit.photo_ref==nil)~=(edit.photo_ids==nil),'INVALID_ARGUMENT','edits['..i..'] needs photo_ref or photo_ids, not both')
+        local list=edit.photo_ids or {edit.photo_ref};local listed={}
+        for j,selector in ipairs(list) do
+            listed[selector]=true
+            flat[#flat+1]={edit=edit,index=edit.photo_ids and j or nil,selector=selector,offset=edit.exposure_offsets and edit.exposure_offsets[selector] or nil}
+        end
+        for key,stops in pairs(edit.exposure_offsets or {}) do
+            U.check(listed[key],'INVALID_ARGUMENT','edits['..i..'].exposure_offsets: '..tostring(key)..' is not in this item\'s photo list')
+            U.check(type(stops)=='number' and stops>=-5 and stops<=5,'INVALID_ARGUMENT','edits['..i..'].exposure_offsets.'..tostring(key)..' must be a number -5..5')
+        end
+    end
+    U.check(#flat<=1000,'INVALID_ARGUMENT','edits name '..#flat..' photos; the limit is 1000')
+    return flat
+end
+function D.unique(item)
+    U.check(not item.duplicate,'DUPLICATE_TARGET','Photo '..tostring(item.input)..' appears more than once in edits')
+end
+-- Replace an entry's selector with its resolved reference.
+function D.rename(e,ref)
+    if e.index then e.edit.photo_ids[e.index]=ref else e.edit.photo_ref=ref end
+    e.selector=ref
+end
+-- Rebuild exposure_offsets with the (possibly renamed) selectors.
+function D.rekey(flat)
+    local offsets={}
+    for _,e in ipairs(flat) do if e.edit.exposure_offsets then
+        offsets[e.edit]=offsets[e.edit] or {}
+        if e.offset~=nil then offsets[e.edit][e.selector]=e.offset end
+    end end
+    for edit,map in pairs(offsets) do edit.exposure_offsets=map end
+end
+local function round(v,integer)
+    if integer then return math.floor(v+.5) end
+    return math.floor(v*100+.5)/100
+end
+-- Absolute values for one photo: relative deltas added to the current values and
+-- clamped; an exposure offset is added to the final Exposure2012 (or the current one).
+function D.resolve(current,settings,relative,offset)
+    if not relative and offset==nil then V.edit(current,settings);return U.sdk(settings) end
+    local typed=V.typed();local out=U.clone(settings);local raw={}
+    local function base(k)
+        local v=current[k];if type(v)~='number' then v=type(typed[k].neutral)=='number' and typed[k].neutral or 0 end;return v
+    end
+    if relative then for k,v in pairs(settings) do raw[k]=base(k)+v end end
+    if offset~=nil then raw.Exposure2012=(raw.Exposure2012 or out.Exposure2012 or base('Exposure2012'))+offset end
+    for k,v in pairs(raw) do
+        local lo,hi,integer=V.range(k,current[k])
+        out[k]=round(math.max(lo,math.min(hi,v)),integer)
+    end
+    V.edit(current,out)
+    return U.sdk(out)
+end
 function D.set(a,ctx)
     local c=C.active(a)
     local function apply(photo,settings)photo:applyDevelopSettings(settings,D.historyName(settings))end
     if a.photo_id then
-        return mapped(mutate(c,{C.resolve(c,a.photo_id)},a,function(current)V.edit(current,a.settings);return U.sdk(a.settings)end,apply,ctx))
+        V.settings(a.settings,a.relative)
+        return mapped(mutate(c,{C.resolve(c,a.photo_id)},a,function(current)return D.resolve(current,a.settings,a.relative)end,apply,ctx))
     end
-    local selectors=J.array();for _,edit in ipairs(a.edits) do selectors[#selectors+1]=edit.photo_ref end
-    local batch=C.resolveMany(c,selectors,{allow_partial=a.allow_partial});local edits={}
+    local flat=D.expand(a.edits)
+    for i,edit in ipairs(a.edits) do V.settings(edit.settings,edit.relative,'edits['..i..'].settings') end
+    local selectors=J.array();for _,e in ipairs(flat) do selectors[#selectors+1]=e.selector end
+    local batch=C.resolveMany(c,selectors,{allow_partial=a.allow_partial});local entries={}
     for i,item in ipairs(batch.items) do
-        U.check(not item.duplicate,'DUPLICATE_TARGET','Each photo may appear only once in edits')
-        if item.photo_ref then edits[item.photo_ref]=a.edits[i] end
+        D.unique(item)
+        if item.photo_ref then entries[item.photo_ref]=flat[i] end
     end
     return mapped(mutate(c,batch.photos,a,function(current,p)
-        local settings=edits[C.ref(c,p)].settings;V.edit(current,settings);return U.sdk(settings)
-    end,apply,ctx,function(p)return edits[C.ref(c,p)].expected_settings end),batch)
+        local e=entries[C.ref(c,p)];return D.resolve(current,e.edit.settings,e.edit.relative,e.offset)
+    end,apply,ctx,function(p)return entries[C.ref(c,p)].edit.expected_settings end),batch)
 end
 function D.copy(a,ctx)
     local c=C.active(a);local source=C.resolve(c,a.source_id);local settings=state(source)

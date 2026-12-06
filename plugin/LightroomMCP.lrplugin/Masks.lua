@@ -8,7 +8,7 @@ local M={}
 local required={'getAllMasks','getSelectedMask','selectMask','goToMasking','getValue','getRange','setValue','createNewMask','deleteMask','invertMask','stopTracking','selectTool'}
 local keys={}
 for _,tool in ipairs(J.decode(U.read(Path.child(_PLUGIN.path,'tools.json')))) do
-    if tool.name=='set_mask_settings' then for key in pairs(tool.inputSchema.properties.settings.properties) do keys[#keys+1]=key end end
+    if tool.name=='set_mask_settings' then for key in pairs(tool.validation.properties.settings.properties) do keys[#keys+1]=key end end
 end
 table.sort(keys)
 function M.supported()return Context.supported(required)end

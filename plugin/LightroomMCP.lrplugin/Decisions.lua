@@ -5,14 +5,21 @@ local Bulk=require 'BulkMetadata'
 local Tasks=import 'LrTasks'
 local D={}
 local flags={pick=1,reject=-1,none=0}
+-- An item names one photo (photo_ref) or a group (photo_ids) with the same decision.
+-- The plan has one row per photo; changes groups photos with the same outcome for review.
 function D.plan(a)
-    local c=C.active(a);local refs={}
-    for _,d in ipairs(a.decisions) do refs[#refs+1]=d.photo_ref end
+    local c=C.active(a);local refs,inputs={},{}
+    for i,d in ipairs(a.decisions) do
+        U.check((d.photo_ref==nil)~=(d.photo_ids==nil),'INVALID_ARGUMENT','decisions['..i..'] needs photo_ref or photo_ids, not both')
+        for _,selector in ipairs(d.photo_ids or {d.photo_ref}) do refs[#refs+1]=selector;inputs[#inputs+1]={index=i,selector=selector,decision=d} end
+    end
+    U.check(#refs<=1000,'INVALID_ARGUMENT','decisions name '..#refs..' photos; the limit is 1000')
     local resolved=C.resolveMany(c,refs,{allow_partial=a.allow_partial==true})
     local before,readErrors=Bulk.read(c,resolved.photos,{'rating','pickStatus'})
     local items,unique,seen=J.array(),J.array(),{}
-    for i,input in ipairs(a.decisions) do
-        local item=resolved.items[i];local row={input_index=i,input=input.photo_ref,status=item.status}
+    for k,entry in ipairs(inputs) do
+        local input=entry.decision
+        local item=resolved.items[k];local row={input_index=entry.index,input=entry.selector,status=item.status}
         if item.photo_ref then
             local p=resolved.photos[item.photo_index];local r=before[p]
             U.check(not readErrors[p].rating and not readErrors[p].pickStatus,'METADATA_UNAVAILABLE','Cannot reliably read current ratings/flags for review')
@@ -24,7 +31,7 @@ function D.plan(a)
             row.fields={rating=input.rating~=nil,flag=input.flag~=nil}
             local previous=seen[row.photo_ref]
             if previous then
-                U.check(U.equal(previous.after,row.after) and U.equal(previous.fields,row.fields),'DECISION_CONFLICT','Contradictory duplicate photo decisions')
+                U.check(U.equal(previous.after,row.after) and U.equal(previous.fields,row.fields),'DECISION_CONFLICT','Contradictory duplicate photo decisions for '..row.photo_ref)
                 row.status='skipped';row.duplicate_of=previous.input_index
             else
                 row.status=U.equal(row.before,row.after) and 'unchanged' or 'planned'
@@ -33,7 +40,11 @@ function D.plan(a)
         else row.error_code=item.error_code;row.message=item.message end
         items[#items+1]=row
     end
-    return {catalog_id=a.catalog_id,allow_partial=a.allow_partial==true,items=items,unique=unique}
+    local view=J.array()
+    for _,row in ipairs(items) do
+        if row.status~='skipped' then view[#view+1]={photo_ref=row.photo_ref or row.input,status=row.status,before=row.before,after=row.after,error_code=row.error_code} end
+    end
+    return {catalog_id=a.catalog_id,allow_partial=a.allow_partial==true,items=items,unique=unique,changes=U.group(view)}
 end
 function D.apply(a,ctx)
     local c=C.active(a);local rows=U.clone(a.items);local refs={}

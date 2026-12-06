@@ -48,7 +48,14 @@ impl Job {
     }
     pub fn public(&self) -> Value {
         if self.kind == "photo_decisions" {
-            return json!({"job_id":self.id,"kind":self.kind,"state":self.state,"plan_hash":self.plan_hash,"approved":self.approved,"plan":self.plan,"result":self.result,"items":self.items,"error":self.error});
+            // The review shows photos grouped by identical change; per-photo rows stay internal.
+            let plan = match self.plan.get("changes") {
+                Some(changes) => {
+                    json!({"catalog_id":self.plan["catalog_id"],"allow_partial":self.plan["allow_partial"],"changes":changes})
+                }
+                None => self.plan.clone(),
+            };
+            return json!({"job_id":self.id,"kind":self.kind,"state":self.state,"plan_hash":self.plan_hash,"approved":self.approved,"plan":plan,"result":self.result,"error":self.error});
         }
         json!({"job_id":self.id,"kind":self.kind,"state":self.state,"created_at":self.created_at,"plan_hash":self.plan_hash,"approved":self.approved,"account_id":self.account_id,"error":self.error,"destination":self.plan.get("destination_id").or(self.plan.get("destination")),"profile":{"format":self.plan["format"],"quality":self.plan["quality"],"long_edge":self.plan["long_edge"],"strip_gps":self.plan["strip_gps"]},"items":self.items.iter().map(|i|json!({"photo_ref":i.photo_ref,"stage":i.stage,"operation_id":i.operation_id,"artifact_id":i.sha256,"filename":i.path.as_ref().and_then(|p|p.file_name()).and_then(|n|n.to_str()),"export_path":if self.kind=="export"{i.path.as_ref()}else{None},"bytes":i.bytes,"asset_id":i.asset_id,"error":i.error})).collect::<Vec<_>>()})
     }

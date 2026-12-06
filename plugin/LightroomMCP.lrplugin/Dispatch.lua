@@ -15,7 +15,7 @@ local Path=import 'LrPathUtils'
 local X={}
 local contracts=J.decode(U.read(Path.child(_PLUGIN.path,'tools.json')))
 local definitions={};for _,t in ipairs(contracts) do definitions[t.name]=t end
-local schemas={};for _,t in ipairs(contracts) do if t.backend=='lightroom' then schemas[t.name]=t.inputSchema end end
+local schemas={};for _,t in ipairs(contracts) do if t.backend=='lightroom' then schemas[t.name]=t.validation end end
 local handlers={
     lightroom_status=C.status,resolve_photo=C.lookup,search_photos=S.search,get_selected_photos=S.selected,
     get_photo_metadata=M.get,get_photo_preview=IO.preview,set_gps=M.gps,
@@ -36,7 +36,7 @@ local handlers={
 }
 -- Internal renderer is never included in MCP discovery or accepted via the public Rust tool router.
 for _,t in ipairs(contracts) do if t.name=='export_photos' then
-    local schema=U.clone(t.inputSchema)
+    local schema=U.clone(t.validation)
     schema.properties.photo_id=schema.properties.photo_ids.items;schema.properties.photo_ids=nil
     schema.properties.expected_settings={type='object',additionalProperties=true}
     schema.required=J.array({'catalog_id','photo_id','destination'})
@@ -51,7 +51,7 @@ schemas._import_photos={type='object',additionalProperties=false,required={'cata
 handlers._import_photos=IO.import
 local Decisions=require 'Decisions'
 for _,t in ipairs(contracts) do if t.name=='apply_photo_decisions' then
-    schemas._plan_decisions={type='object',additionalProperties=false,required={'catalog_id','decisions'},properties={catalog_id=t.inputSchema.properties.catalog_id,decisions=t.inputSchema.properties.decisions,allow_partial={type='boolean'}}}
+    schemas._plan_decisions={type='object',additionalProperties=false,required={'catalog_id','decisions'},properties={catalog_id=t.validation.properties.catalog_id,decisions=t.validation.properties.decisions,allow_partial={type='boolean'}}}
 end end
 schemas._apply_decisions={type='object',additionalProperties=false,required={'catalog_id','items','allow_partial'},properties={catalog_id={type='string',minLength=1,maxLength=4096},allow_partial={type='boolean'},items={type='array',minItems=1,maxItems=1000,items={type='object'}}}}
 handlers._plan_decisions=Decisions.plan;handlers._apply_decisions=Decisions.apply
@@ -93,12 +93,16 @@ function X.prepare(name,args)
     if c and name~='resolve_photo' then
         for _,key in ipairs({'photo_id','source_id'}) do if args[key] then args[key]=resolve(args[key]) end end
         if args.edits then
-            local selectors=J.array();for _,edit in ipairs(args.edits) do selectors[#selectors+1]=edit.photo_ref end
+            -- Group items expand to one entry per photo; resolved references replace the
+            -- selectors in place (exposure_offsets keys follow their photo).
+            local flat=D.expand(args.edits);local selectors=J.array()
+            for _,e in ipairs(flat) do selectors[#selectors+1]=e.selector end
             local batch=C.resolveMany(c,selectors,{allow_partial=args.allow_partial,resolve=resolvePhoto})
             for i,item in ipairs(batch.items) do
-                U.check(not item.duplicate,'DUPLICATE_TARGET','Each photo may appear only once in edits')
-                if item.photo_ref then resources.keys[item.photo_ref]=true;args.edits[i].photo_ref=item.photo_ref end
+                D.unique(item)
+                if item.photo_ref then resources.keys[item.photo_ref]=true;D.rename(flat[i],item.photo_ref) end
             end
+            D.rekey(flat)
         end
         for _,key in ipairs({'photo_ids','target_ids'}) do
             if args[key] and args.allow_partial then

@@ -20,7 +20,7 @@ Work as a photo editor: deliver one considered result that follows the request, 
 3. **Look and decide.** `capture_edit_baseline` on the photo (or each representative). Name the mood in plain words and what must be kept.
 4. **Edit by the method:** diagnose and preserve, tone, then palette, then local light and texture. Combine decided settings in one `set_develop_settings` write.
 5. **Verify** against the baseline with the method's review questions, when pixels answer a real question or review is enabled or requested.
-6. **Transfer** a representative's settings to the rest of its group in one call, adjusting exposure by the reported offsets; then check the group for outliers.
+6. **Transfer** a representative's settings to the rest of its group in one call (one `edits` item with `photo_ids` and `exposure_offsets` from the reported offsets); then check the group for outliers.
 7. **Stop** when the mood is reached and nothing regressed. After two corrective passes that do not solve a problem, go back to tone instead of stacking fixes.
 
 ## Rules that always apply

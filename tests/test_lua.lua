@@ -312,8 +312,13 @@ test('common results stay within their size budgets',function()
     assert(all.common.settings.ToneCurvePV2012Red and #all.results==80 and math.abs(outcome(all,refs[42]).settings.Exposure2012-.55)<1e-9)
     sizes.read80=#J.encode(all)
     sizes.search50=#J.encode(call('search_photos',{scope='catalog',limit=50}))
-    print(string.format('result bytes: set_develop_settings x37 %d; get_develop_settings x1 %d, x80 %d; search_photos x50 %d',sizes.set37,sizes.read1,sizes.read80,sizes.search50))
-    assert(sizes.set37<1536 and sizes.read1<600 and sizes.read80<25*1024 and sizes.search50<2560)
+    -- One group item: the representative's settings for 37 photos, a third of them with an exposure offset.
+    local group,offsets=J.array(),{};for i=1,37 do group[i]=refs[40+i];if i%3==0 then offsets[refs[40+i]]=(i%5-2)/10 end end
+    local transfer=call('set_develop_settings',{edits=J.array({{photo_ids=group,settings={Exposure2012=.62,Contrast2012=12,Highlights2012=-30},exposure_offsets=offsets}})})
+    assert(transfer.updated==37 and transfer.state=='completed' and transfer.input_results==nil)
+    sizes.group37=#J.encode(transfer)
+    print(string.format('result bytes: set_develop_settings x37 %d, group x37 with offsets %d; get_develop_settings x1 %d, x80 %d; search_photos x50 %d',sizes.set37,sizes.group37,sizes.read1,sizes.read80,sizes.search50))
+    assert(sizes.set37<1536 and sizes.group37<2048 and sizes.read1<600 and sizes.read80<25*1024 and sizes.search50<2560)
 end)
 
 test('mask creation inspection edits inversion and deletion preserve other photos',function()
@@ -677,6 +682,23 @@ test('partial decision planning reports missing photos and retains input mapping
     local plan=X.run('_plan_decisions',args({allow_partial=true,decisions=J.array({{photo_ref='999',rating=4},{photo_ref='1',rating=0}})}))
     assert(plan.items[1].status=='not_found' and plan.items[2].status=='unchanged' and #plan.unique==1)
 end)
+test('grouped decisions expand to one row per photo and review as groups',function()
+    active.photosById[3].raw.rating=4
+    local plan=X.run('_plan_decisions',args({decisions=J.array({{photo_ids=J.array({ref(1),ref(3)}),rating=4,flag='pick'},{photo_ref=ref(2),flag='reject'}})}))
+    assert(#plan.items==3 and #plan.unique==3 and plan.items[2].input_index==1 and plan.items[2].input==ref(3))
+    assert(#plan.changes==3 and plan.changes[1].photos[1]==ref(1) and plan.changes[1].after.rating==4)
+    local same=X.run('_plan_decisions',args({decisions=J.array({{photo_ids=J.array({ref(1),scoped(1)}),flag='pick'}})}))
+    assert(#same.unique==1 and same.items[2].status=='skipped' and #same.changes==1)
+    local result=X.run('_apply_decisions',args({items=plan.unique,allow_partial=false}))
+    assert(result.counts.applied==3 and active.photosById[1].raw.rating==4 and active.photosById[3].raw.pickStatus==1 and active.photosById[2].raw.pickStatus==-1)
+    -- Twelve photos with the same change are one group in the review.
+    for i=4,15 do active.photosById[i]=photo(i,temp..'/raw-'..i..'.dng') end
+    local ids=J.array();for i=4,15 do ids[#ids+1]=ref(i) end
+    local big=X.run('_plan_decisions',args({decisions=J.array({{photo_ids=ids,rating=3}})}))
+    assert(#big.unique==12 and #big.changes==1 and #big.changes[1].photos==12)
+    rejects(function()X.run('_plan_decisions',args({decisions=J.array({{photo_ids=J.array({ref(1)}),rating=2},{photo_ref='1',rating=5}})}))end,'DECISION_CONFLICT')
+    rejects(function()X.run('_plan_decisions',args({decisions=J.array({{photo_ids=J.array({ref(1)}),photo_ref=ref(3),rating=2}})}))end,'INVALID_ARGUMENT')
+end)
 test('metadata read errors never confirm a rating clear',function()
     local p=active.photosById[1];p.raw.rating=5;local original=p.getRawMetadata
     function p:getRawMetadata(key)if key=='rating' then error('Unavailable')end;return original(self,key)end
@@ -810,6 +832,59 @@ test('heterogeneous edits share a gate and return exact independent readback',fu
     assert(outcome(r,ref(1)).changed.Exposure2012==.25 and outcome(r,ref(3)).changed.Exposure2012==-.5)
     assert(outcome(r,ref(3)).changed.GrainAmount==15 and r.input_results==nil and r.operation_id==nil)
     assert(active.photosById[2].settings.Exposure2012==0)
+end)
+test('group edits give one item the same settings for every listed photo',function()
+    editPrefs={};C.identity(active);local gates=0;local gate=active.withWriteAccessDo
+    function active:withWriteAccessDo(...)gates=gates+1;return gate(self,...)end
+    local r=call('set_develop_settings',{edits=J.array({{photo_ids=J.array({ref(1),ref(3)}),settings={Contrast2012=12,Exposure2012=.4}}})})
+    assert(r.updated==2 and #r.results==1 and #r.results[1].photos==2 and r.results[1].changed.Contrast2012==12,J.encode(r))
+    assert(gates==1,'gates '..gates)
+    assert(active.photosById[1].settings.Exposure2012==.4 and active.photosById[3].settings.Exposure2012==.4 and active.photosById[2].settings.Exposure2012==0)
+    assert(active.photosById[3].history[#active.photosById[3].history]=='Lightroom MCP: tone')
+end)
+test('a photo may appear only once across group edits, named in the error',function()
+    local a=args({edits=J.array({{photo_ids=J.array({ref(1),ref(3)}),settings={Exposure2012=.5}},{photo_ref='3',settings={Exposure2012=1}}})})
+    rejects(function()X.prepare('set_develop_settings',a)end,'Photo 3 appears more than once')
+    rejects(function()X.run('set_develop_settings',a)end,'DUPLICATE_TARGET')
+    rejects(function()call('set_develop_settings',{edits=J.array({{photo_ids=J.array({ref(1)}),photo_ref=ref(3),settings={Exposure2012=.5}}})})end,'INVALID_ARGUMENT')
+    local first,second=J.array(),J.array();for i=1,600 do first[i]=tostring(i) end;for i=601,1001 do second[#second+1]=tostring(i) end
+    rejects(function()X.run('set_develop_settings',args({edits=J.array({{photo_ids=first,settings={Exposure2012=.1}},{photo_ids=second,settings={Exposure2012=.1}}})}))end,'the limit is 1000')
+    assert(active.photosById[1].settings.Exposure2012==0 and active.photosById[3].settings.Exposure2012==0)
+end)
+test('relative writes add to current values, clamp to the range and report absolute results',function()
+    editPrefs={};local p=active.photosById[1];p.settings.Exposure2012=4.6;p.settings.Contrast2012=95;active.photosById[3].settings.Contrast2012=-10
+    local reads=0;local get=p.getDevelopSettings;function p:getDevelopSettings()reads=reads+1;return get(self)end
+    local r=call('set_develop_settings',{photo_id=ref(1),relative=true,settings={Exposure2012=.7,Contrast2012=10,Temperature=-300}})
+    local row=outcome(r,ref(1))
+    assert(row.status=='applied' and row.changed.Exposure2012==5 and row.changed.Contrast2012==100 and row.changed.Temperature==5200,J.encode(row))
+    assert(reads==2,'one preflight read and one readback, got '..reads)
+    reads=0
+    r=call('set_develop_settings',{edits=J.array({{photo_ids=J.array({ref(1),ref(3)}),relative=true,settings={Contrast2012=-15}}})})
+    assert(outcome(r,ref(1)).changed.Contrast2012==85 and outcome(r,ref(3)).changed.Contrast2012==-25 and #r.results==2)
+    assert(reads==2,'batch: one preflight read and one readback per photo, got '..reads)
+    p.settings.Exposure2012=.1
+    r=call('set_develop_settings',{photo_id=ref(1),relative=true,settings={Exposure2012=.2}})
+    assert(p.settings.Exposure2012==.3 and outcome(r,ref(1)).status=='applied','float noise must not leave an uncertain readback')
+end)
+test('relative writes reject non-numeric keys by name',function()
+    rejects(function()call('set_develop_settings',{photo_id=ref(),relative=true,settings={WhiteBalance='Auto'}})end,'WhiteBalance is text')
+    rejects(function()call('set_develop_settings',{photo_id=ref(),relative=true,settings={ToneCurvePV2012=J.array({0,0,255,255})}})end,'relative writes take numeric keys only')
+    rejects(function()call('set_develop_settings',{edits=J.array({{photo_ref=ref(),relative=true,settings={ConvertToGrayscale=true}}})})end,'edits[1].settings.ConvertToGrayscale')
+    rejects(function()call('set_develop_settings',{photo_id=ref(),settings={Exposur2012=1}})end,'did you mean Exposure2012')
+    assert(active.photosById[1].history==nil)
+end)
+test('exposure offsets add to the item exposure, or to the current one',function()
+    editPrefs={};active.photosById[3].settings.Exposure2012=.5
+    local r=call('set_develop_settings',{edits=J.array({{photo_ids=J.array({ref(1),ref(3)}),settings={Exposure2012=.4,Contrast2012=5},exposure_offsets={[ref(3)]=.3}}})})
+    assert(active.photosById[1].settings.Exposure2012==.4 and math.abs(active.photosById[3].settings.Exposure2012-.7)<1e-9 and #r.results==2)
+    r=call('set_develop_settings',{edits=J.array({{photo_ids=J.array({ref(1),ref(3)}),settings={Contrast2012=8},exposure_offsets={[ref(1)]=-.2,[ref(3)]=4.9}}})})
+    assert(math.abs(active.photosById[1].settings.Exposure2012-.2)<1e-9 and active.photosById[3].settings.Exposure2012==5)
+    assert(outcome(r,ref(1)).changed.Contrast2012==8 and outcome(r,ref(3)).changed.Exposure2012==5)
+    -- Offsets follow their photo when an alias resolves to a reference.
+    local prepared=X.prepare('set_develop_settings',args({edits=J.array({{photo_ids=J.array({'raw-3.dng'}),settings={Exposure2012=0},exposure_offsets={['raw-3.dng']=.1}}})}))
+    assert(prepared.edits[1].photo_ids[1]==ref(3) and prepared.edits[1].exposure_offsets[ref(3)]==.1)
+    X.run('set_develop_settings',prepared);assert(math.abs(active.photosById[3].settings.Exposure2012-.1)<1e-9)
+    rejects(function()call('set_develop_settings',{edits=J.array({{photo_ids=J.array({ref(1)}),settings={Contrast2012=1},exposure_offsets={[ref(3)]=.1}}})})end,'not in this item')
 end)
 test('heterogeneous preflight rejects invalid late photo before any mutation',function()
     local a={edits=J.array({{photo_ref=ref(1),settings={Exposure2012=.5}},{photo_ref=ref(3),settings={Temperature=-10}}})}
@@ -1947,10 +2022,10 @@ test('new Color Grading, B&W, Calibration and lens keys validate, write and read
     for k,v in pairs(settings) do assert(active.photosById[1].settings[k]==v,k) end
     assert(row.changed.ConvertToGrayscale==true and row.changed.ColorGradeGlobalHue==200)
     local history=active.photosById[1].history;assert(history[#history]=='Lightroom MCP: lens and geometry, color grading and more',history[#history])
-    rejects(function()call('set_develop_settings',{photo_id=ref(),settings={ColorGradeGlobalHue=361}})end,'exceeds maximum')
-    rejects(function()call('set_develop_settings',{photo_id=ref(),settings={GrayMixerBlue=-101}})end,'below minimum')
-    rejects(function()call('set_develop_settings',{photo_id=ref(),settings={DefringePurpleHueLo=20}})end,'below minimum')
-    rejects(function()call('set_develop_settings',{photo_id=ref(),settings={AutoLateralCA=.5}})end,'must be integer')
+    rejects(function()call('set_develop_settings',{photo_id=ref(),settings={ColorGradeGlobalHue=361}})end,'settings.ColorGradeGlobalHue must be number 0..360')
+    rejects(function()call('set_develop_settings',{photo_id=ref(),settings={GrayMixerBlue=-101}})end,'GrayMixerBlue must be number -100..100')
+    rejects(function()call('set_develop_settings',{photo_id=ref(),settings={DefringePurpleHueLo=20}})end,'DefringePurpleHueLo must be number 30..60')
+    rejects(function()call('set_develop_settings',{photo_id=ref(),settings={AutoLateralCA=.5}})end,'AutoLateralCA must be integer 0..1')
     rejects(function()call('set_develop_settings',{photo_id=ref(),settings={DefringeGreenHueLo=50,DefringeGreenHueHi=50}})end,'INVALID_DEFRINGE')
     call('set_develop_settings',{photo_id=ref(),settings={DefringePurpleHueHi=45},snapshot=false})
     rejects(function()call('set_develop_settings',{photo_id=ref(),settings={DefringePurpleHueLo=50}})end,'INVALID_DEFRINGE')

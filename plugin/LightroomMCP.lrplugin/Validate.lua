@@ -72,4 +72,64 @@ function V.edit(current,settings)
         U.check(not lo or not hi or lo<hi,'INVALID_DEFRINGE','Defringe'..color..'HueLo must be below Defringe'..color..'HueHi')
     end
 end
+-- Develop keys and ranges (develop.json, generated with tools.json).
+local typed
+function V.typed()
+    typed=typed or J.decode(U.read(import('LrPathUtils').child(_PLUGIN.path,'develop.json'))).properties
+    return typed
+end
+local function describe(def)
+    if def.anyOf then local out={};for i,b in ipairs(def.anyOf) do out[i]=describe(b) end;return table.concat(out,' or ') end
+    if def.type=='number' or def.type=='integer' then return def.type..' '..tostring(def.minimum)..'..'..tostring(def.maximum) end
+    if def.type=='array' then return 'flat x,y list of 0..255 with 2-32 points' end
+    if def.type=='string' then return 'text' end
+    return tostring(def.type)
+end
+local function distance(a,b)
+    local row={};for j=0,#b do row[j]=j end
+    for i=1,#a do
+        local prev=row[0];row[0]=i
+        for j=1,#b do local cur=row[j];row[j]=math.min(prev+(a:sub(i,i)==b:sub(j,j) and 0 or 1),row[j-1]+1,cur+1);prev=cur end
+    end
+    return row[#b]
+end
+-- Closest known key for a "did you mean" hint, or nil.
+function V.nearest(key,keys)
+    local lower=key:lower();local best,bestScore
+    for candidate in pairs(keys) do
+        local c=candidate:lower()
+        local score=(c:sub(1,#lower)==lower or lower:sub(1,#c)==c) and 0 or distance(lower,c)
+        if score<=math.floor(#candidate/2) and (not best or score<bestScore or (score==bestScore and (#candidate<#best or (#candidate==#best and candidate<best)))) then best,bestScore=candidate,score end
+    end
+    return best
+end
+local function numeric(def)return def.anyOf~=nil or def.type=='number' or def.type=='integer' end
+-- Range of a numeric key; Temperature follows the photo's current representation.
+function V.range(key,current)
+    local def=V.typed()[key]
+    if def.anyOf then
+        local relativeWB=type(current)=='number' and current<1000
+        def=relativeWB and def.anyOf[1] or def.anyOf[2]
+    end
+    return def.minimum,def.maximum,def.type=='integer'
+end
+-- Every key known and typed; relative writes take numeric deltas only.
+function V.settings(settings,relative,path)
+    path=path or 'settings'
+    U.check(type(settings)=='table' and next(settings)~=nil,'INVALID_ARGUMENT',path..' is empty')
+    local keys=V.typed()
+    for key,value in pairs(settings) do
+        local def=keys[key]
+        if not def then
+            local hint=V.nearest(key,keys)
+            U.fail('INVALID_ARGUMENT','Unknown field '..path..'.'..key..(hint and '; did you mean '..hint..'?' or ': not a Develop key'))
+        end
+        if relative then
+            U.check(numeric(def),'INVALID_ARGUMENT',path..'.'..key..': relative writes take numeric keys only; '..key..' is '..describe(def))
+            U.check(type(value)=='number' and value==value and value~=math.huge and value~=-math.huge,'INVALID_ARGUMENT',path..'.'..key..': relative value must be a number')
+        else
+            U.check(pcall(V.schema,def,value,key),'INVALID_ARGUMENT',path..'.'..key..' must be '..describe(def))
+        end
+    end
+end
 return V
