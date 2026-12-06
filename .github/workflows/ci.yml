@@ -17,6 +17,8 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y lua5.1 lua-filesystem
       - run: python -m pip install -r tests/requirements.txt
       - run: python scripts/check.py --lua lua5.1
+      - run: cargo fetch --locked
+      - run: python scripts/third_party_notices.py --check
 
   build:
     strategy:

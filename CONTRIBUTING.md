@@ -61,6 +61,8 @@ python3 scripts/generate_contracts.py
 
 This rewrites `tools.json` and `develop.json`. Lua handlers are in the plugin folder and routed in `Dispatch.lua`. Commit the regenerated files with the change.
 
+After changing Rust dependencies or `Cargo.lock`, run `python3 scripts/third_party_notices.py` to regenerate `THIRD_PARTY_NOTICES.md` (CI checks it with `--check`).
+
 ## Ground rules
 
 - Tests never use a real Lightroom catalog or real photos.
