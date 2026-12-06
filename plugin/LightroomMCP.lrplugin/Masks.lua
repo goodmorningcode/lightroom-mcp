@@ -96,13 +96,17 @@ local function combine(s,a,ctx)
     s.snapshot();U.expect(s.photo:getDevelopSettings(),a.expected_settings);select(s,a.mask_id)
     if ctx then ctx.progress('detect_mask') end
     s.call(fn,'aiSelection',a.mask_type)
+    -- While detection runs, Lightroom's controller list can be briefly incomplete
+    -- or empty; only the final state counts. Polling is not a retry: nothing is
+    -- written again.
+    local n=count
     for _=1,100 do
-        local target,n=current()
-        U.check(target and n==count,'MASK_CREATION_UNCONFIRMED','Mask list changed unexpectedly; inspect list_masks before retrying')
-        if #target.tools>tools then return {photo_ref=s.photo_ref,mask_id=a.mask_id,mask=target,operation=a.operation,snapshot_name=s.snapshot_name or J.null} end
+        local target;target,n=current()
+        if target and n==count and #target.tools>tools then return {photo_ref=s.photo_ref,mask_id=a.mask_id,mask=target,operation=a.operation,snapshot_name=s.snapshot_name or J.null} end
         Tasks.sleep(.1)
     end
-    U.fail('MASK_CREATION_UNCONFIRMED','AI detection did not add a component in time. It may still finish; inspect list_masks before retrying')
+    local stored=s.photo:getDevelopSettings().MaskGroupBasedCorrections
+    U.fail('MASK_CREATION_UNCONFIRMED','AI detection did not add a component in time. It may still finish; inspect list_masks before retrying (masks before '..count..', after '..n..', catalog '..(type(stored)=='table' and #stored or 0)..')')
 end
 function M.create(a,ctx)
     local s=open(a,ctx)

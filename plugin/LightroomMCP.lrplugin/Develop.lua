@@ -63,31 +63,36 @@ function D.historyName(settings)
     local text=#labels>1 and table.concat(labels,', ',1,#labels-1)..' and '..labels[#labels] or (labels[1] or 'settings')
     return 'Lightroom MCP: '..text
 end
--- The one settings write. In current Lightroom, writing ConvertToGrayscale alone
--- flips the flag but keeps the colour profile and rendering; the Treatment switch
--- changes the profile. It runs first so the remaining keys (B&W mix) land on the
--- switched photo. A photo already in the wanted treatment is not switched (that
--- would add a History step and could replace a chosen colour profile). Must run
+-- The one settings write. In Lightroom Classic 16, writing ConvertToGrayscale
+-- alone flips the flag but keeps the colour profile and rendering, and the
+-- Quick Develop treatment switch acts late and unpredictably. What switches the
+-- treatment is the profile table itself, so for raw files the matching Adobe
+-- profile goes into the same write (one History step). A caller's own Look
+-- (copy, preset) is kept; a photo already in the wanted treatment keeps its
+-- profile; non-raw files get the flag only and the readback decides. Must run
 -- inside catalog write access; current is the state read before the write.
-local lookIsGray
+local function adobeLook(gray)
+    local p={AILook={},CameraProfile='Adobe Standard',ConvertToGrayscale=gray,FilterList={},PointColors={},ProcessVersion='15.4',ToneCurveName2012='',
+        ToneCurvePV2012Blue={0,0,255,255},ToneCurvePV2012Green={0,0,255,255},ToneCurvePV2012Red={0,0,255,255},Version='19.0.1'}
+    if gray then p.Clarity2012=8;p.LookTable='73ED6C18DDE909DD7EA2D771F5AC282D';p.ToneCurvePV2012={0,0,64,56,128,128,192,197,255,255}
+    else p.LookTable='E1095149FDB39D7A057BAB208837E2E1';p.ToneCurvePV2012={0,0,22,16,40,35,127,127,224,230,240,246,255,255} end
+    return {Amount=1,Copyright='\194\169 2018 Adobe Systems, Inc.',Group={['x-default']='Profiles'},Name=gray and 'Adobe Monochrome' or 'Adobe Color',
+        Parameters=p,SupportsAmount=false,SupportsMonochrome=false,SupportsOutputReferred=false,
+        UUID=gray and '0CFE8F8AB5F63B2A73CE0B0077D20817' or 'B952C231111CD8E0ECCF14B86BAA7077'}
+end
+D.adobeLook=adobeLook
+local RAW={RAW=true,DNG=true}
 function D.write(photo,settings,history,current,flatten)
     local gray=settings.ConvertToGrayscale
-    if type(gray)=='boolean' and not(current and D.treatmentHolds(current,gray)) then
-        local ok,err=import('LrTasks').pcall(function()
-            -- Flag already set but profile disagrees (written without a switch):
-            -- leave the stale treatment first so the switch is not a no-op.
-            if current and current.ConvertToGrayscale==gray and lookIsGray(current)==not gray then
-                photo:quickDevelopSetTreatment(gray and 'color' or 'grayscale')
-            end
-            photo:quickDevelopSetTreatment(gray and 'grayscale' or 'color')
-        end)
-        U.check(ok,'TREATMENT_FAILED','Lightroom could not switch the photo to '..(gray and 'black and white' or 'colour')..'; Develop settings not written: '..tostring(err))
+    if type(gray)=='boolean' and settings.Look==nil and not(current and D.treatmentHolds(current,gray)) and RAW[photo:getRawMetadata('fileFormat')] then
+        local out={};for k,v in pairs(settings) do out[k]=v end
+        out.Look=adobeLook(gray);settings=out
     end
     photo:applyDevelopSettings(settings,history,flatten)
 end
 -- Whether the profile/look agrees with the treatment: true/false, or nil when
 -- Lightroom reports no look to judge by.
-function lookIsGray(s)
+local function lookIsGray(s)
     local look=s.Look
     if type(look)~='table' then return nil end
     if type(look.Parameters)=='table' and type(look.Parameters.ConvertToGrayscale)=='boolean' then return look.Parameters.ConvertToGrayscale end
@@ -236,7 +241,9 @@ local function mutate(c,photos,a,prepare,apply,ctx,expectedFor)
         -- Readback is reported as the keys that changed, never complete state.
         for i=first,last do
             local row=rows[i-first+1]
-            if settings[i] and before[i] then row.changed=measure('readback_diff',U.changed,before[i],settings[i]) end
+            if settings[i] and before[i] then row.changed=measure('readback_diff',U.changed,before[i],settings[i])
+                if prepared and prepared[i] and prepared[i].Look==nil and row.changed.ConvertToGrayscale~=nil then row.changed.Look=nil end
+            end
             results[#results+1]=row
         end
         if stopped then break end

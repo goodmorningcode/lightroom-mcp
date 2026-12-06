@@ -51,16 +51,10 @@ local function photo(id,path)
         if out.ConvertToGrayscale==true then for k in pairs(self.settings) do if k:match('Adjustment%u') or k=='Saturation' or k=='Vibrance' then out[k]=nil end end end
         return out
     end
-    -- Only the Treatment switch changes the profile and what renders (p.treatment);
-    -- a plain write of ConvertToGrayscale flips the flag alone. Switching to black
-    -- and white replaces the B&W mix with Lightroom's automatic one.
-    function p:quickDevelopSetTreatment(t)
-        assert(currentWrite,'Treatment switch without gate');assert(t=='grayscale' or t=='color')
-        if self.failTreatment then error('simulated treatment failure') end
-        self.treatment=t;self.treatmentCalls=(self.treatmentCalls or 0)+1;self.settings.ConvertToGrayscale=t=='grayscale'
-        self.settings.Look={Name=t=='grayscale' and 'Adobe Monochrome' or 'Adobe Color',Parameters={ConvertToGrayscale=t=='grayscale'}}
-        if t=='grayscale' then for _,c in ipairs({'Red','Orange','Yellow','Green','Aqua','Blue','Purple','Magenta'}) do self.settings['GrayMixer'..c]=7 end end
-    end
+    -- Only a Look write changes what renders: the photo is monochrome when its
+    -- Look says so; a plain write of ConvertToGrayscale flips the flag alone. The
+    -- Quick Develop treatment switch is unreliable in Lightroom and must not be used.
+    function p:quickDevelopSetTreatment()error('product must not call quickDevelopSetTreatment')end
     function p:applyDevelopSettings(s,history,flatten)assert(currentWrite,'SDK write without gate');plainSettings(s);if self.failApply then error('simulated SDK write failure')end;for k,v in pairs(s)do self.settings[k]=copy(v)end
         self.history=self.history or {};self.history[#self.history+1]=history or false
         -- Model of flattened Auto: concrete values are computed immediately.
@@ -2423,57 +2417,65 @@ test('apply_look batches with snapshots, preconditions and partial outcomes',fun
     assert(r.look.id=='graphic-bw' and r.look.amount==50 and p.history[#p.history]=='Lightroom MCP: look Graphic Black and White 50%')
 end)
 local function noNulls(changed)for k,v in pairs(changed or {}) do assert(v~=J.null,'null in changed: '..k) end end
-test('black and white looks switch the treatment and colour looks switch back',function()
+local function mono(p)local l=p.settings.Look;return type(l)=='table' and type(l.Parameters)=='table' and l.Parameters.ConvertToGrayscale==true end
+local function colorLook()return {Name='Adobe Color',Parameters={ConvertToGrayscale=false}} end
+test('black and white looks write the monochrome profile and colour looks switch back',function()
     editPrefs={}
-    local p=active.photosById[1];p.settings.Vibrance=10;p.settings.SaturationAdjustmentBlue=-5;p.settings.Look={Name='Adobe Color',Parameters={ConvertToGrayscale=false}}
+    local p=active.photosById[1];p.settings.Vibrance=10;p.settings.SaturationAdjustmentBlue=-5;p.settings.Look=colorLook()
     local r=call('apply_look',{photo_id=ref(1),look='graphic-bw'})
     local row=outcome(r,ref(1))
-    assert(r.updated==1 and row.status=='applied' and p.treatment=='grayscale',J.encode(r))
-    -- The B&W mix lands after the switch, not under Lightroom's automatic mix.
-    assert(p.settings.GrayMixerBlue==-15 and p.settings.GrayMixerOrange==25 and p.settings.Look.Name=='Adobe Monochrome')
-    noNulls(row.changed);assert(row.changed.Vibrance==nil and row.changed.SaturationAdjustmentBlue==nil and row.changed.GrayMixerBlue==-15)
-    -- Already black and white: no second switch (no extra History step).
-    call('apply_look',{photo_id=ref(1),look='grainy-bw'});assert(p.treatmentCalls==1 and p.settings.GrayMixerBlue==-30)
+    assert(r.updated==1 and row.status=='applied' and mono(p) and p.settings.Look.UUID=='0CFE8F8AB5F63B2A73CE0B0077D20817',J.encode(r))
+    assert(p.history[#p.history]:find("look",1,true) and p.settings.GrayMixerBlue==-15 and p.settings.GrayMixerOrange==25)
+    noNulls(row.changed);assert(row.changed.Look==nil and row.changed.ConvertToGrayscale==true and row.changed.Vibrance==nil and row.changed.GrayMixerBlue==-15)
+    -- Already black and white: the profile stays (a chosen monochrome look is kept).
+    p.settings.Look={Name='Custom Mono',Parameters={ConvertToGrayscale=true}}
+    call('apply_look',{photo_id=ref(1),look='grainy-bw'});assert(p.settings.Look.Name=='Custom Mono' and p.settings.GrayMixerBlue==-30)
     for _,amount in ipairs({50,150}) do
         r=call('apply_look',{photo_id=ref(1),look='film-muted',amount=amount});row=outcome(r,ref(1))
         assert(r.updated==1 and r.state=='completed' and row.status=='applied',J.encode(r))
-        assert(p.treatment=='color' and p.settings.ConvertToGrayscale==false and p.settings.Look.Name=='Adobe Color');noNulls(row.changed)
+        assert(not mono(p) and p.settings.ConvertToGrayscale==false and p.settings.Look.Name=='Adobe Color');noNulls(row.changed)
     end
-    assert(p.treatmentCalls==2,'colour look on a colour photo does not switch again')
     assert(p.settings.GrainAmount==38 and p.settings.SaturationAdjustmentGreen==-23)
-    -- Removing a colour look leaves the treatment alone.
     assert(Looks.settings('film-muted',0).ConvertToGrayscale==nil and Looks.settings('film-muted',100).ConvertToGrayscale==false)
+    -- A colour photo keeps its own colour profile.
+    p.settings.Look={Name='Custom Colour',Parameters={ConvertToGrayscale=false}}
+    call('apply_look',{photo_id=ref(1),look='film-muted'});assert(p.settings.Look.Name=='Custom Colour')
+    -- Look at amount 50 after a black and white look ends applied.
+    call('apply_look',{photo_id=ref(1),look='graphic-bw'});assert(mono(p))
+    r=call('apply_look',{photo_id=ref(1),look='graphic-bw',amount=50});assert(outcome(r,ref(1)).status=='applied' and mono(p),J.encode(r))
 end)
-test('every ConvertToGrayscale write goes through the treatment switch',function()
+test('ConvertToGrayscale writes repair a flag that disagrees with the profile',function()
     editPrefs={}
     local p=active.photosById[1]
     -- The model: a plain settings write flips the flag but does not render black and white.
     active:withWriteAccessDo('x',function()p:applyDevelopSettings({ConvertToGrayscale=true})end)
-    assert(p.settings.ConvertToGrayscale==true and p.treatment==nil)
-    p.settings.Look={Name='Adobe Color',Parameters={ConvertToGrayscale=false}}
-    -- Stale state from such a write: flag already true, profile still colour.
+    assert(p.settings.ConvertToGrayscale==true and not mono(p))
+    p.settings.Look=colorLook()
     local r=call('set_develop_settings',{photo_id=ref(1),settings={ConvertToGrayscale=true,GrayMixerRed=12}})
-    assert(outcome(r,ref(1)).status=='applied' and p.treatment=='grayscale' and p.settings.GrayMixerRed==12,J.encode(r))
+    assert(outcome(r,ref(1)).status=='applied' and mono(p) and p.settings.GrayMixerRed==12,J.encode(r))
     r=call('set_develop_settings',{photo_id=ref(1),settings={ConvertToGrayscale=false}})
-    assert(outcome(r,ref(1)).status=='applied' and p.treatment=='color')
+    assert(outcome(r,ref(1)).status=='applied' and not mono(p) and p.settings.Look.Name=='Adobe Color')
+    -- Broken the other way, written false: ends clean in colour.
+    p.settings.ConvertToGrayscale=true;p.settings.Look=colorLook()
+    r=call('set_develop_settings',{photo_id=ref(1),settings={ConvertToGrayscale=false}})
+    assert(outcome(r,ref(1)).status=='applied' and p.settings.ConvertToGrayscale==false and p.settings.Look.Name=='Adobe Color',J.encode(r))
     -- Copy carries the treatment of the source.
     local q=active.photosById[3];call('apply_look',{photo_id=ref(1),look='graphic-bw'})
     r=call('copy_develop_settings',{source_id=ref(1),target_ids=J.array({ref(3)}),settings=J.array({'ConvertToGrayscale','GrayMixerBlue'})})
-    assert(outcome(r,ref(3)).status=='applied' and q.treatment=='grayscale' and q.settings.GrayMixerBlue==-15,J.encode(r))
+    assert(outcome(r,ref(3)).status=='applied' and mono(q) and q.settings.GrayMixerBlue==-15,J.encode(r))
+    -- A caller-supplied Look is written as given.
+    p.settings.Look=colorLook();p.settings.ConvertToGrayscale=false
+    local own={Name='Own Mono',Parameters={ConvertToGrayscale=true}}
+    local cur=p:getDevelopSettings();active:withWriteAccessDo('x',function()require('Develop').write(p,{ConvertToGrayscale=true,Look=own},'x',cur)end)
+    assert(p.settings.Look.Name=='Own Mono')
 end)
-test('a failed or ignored treatment switch is reported, never applied',function()
+test('non-raw files get the flag only and an honest readback',function()
     editPrefs={}
-    local p=active.photosById[1];p.quickDevelopSetTreatment=nil
-    local r=call('apply_look',{photo_id=ref(1),look='graphic-bw',allow_partial=true});local row=outcome(r,ref(1))
-    assert(r.updated==0 and row.status~='applied' and row.error:find('TREATMENT_FAILED',1,true) and p.settings.GrayMixerBlue==nil,J.encode(r))
-    -- Lightroom accepts the call but keeps the colour profile: readback says so.
-    reset();editPrefs={};p=active.photosById[1]
-    function p:quickDevelopSetTreatment()end
-    p.settings.Look={Name='Adobe Color',Parameters={ConvertToGrayscale=false}}
-    r=call('apply_look',{photo_id=ref(1),look='graphic-bw'});row=outcome(r,ref(1))
+    local p=active.photosById[1];p.raw.fileFormat='JPG';p.settings.Look=colorLook()
+    local r=call('apply_look',{photo_id=ref(1),look='graphic-bw'});local row=outcome(r,ref(1))
+    assert(p.settings.Look.Name=='Adobe Color' and p.settings.ConvertToGrayscale==true)
     assert(r.updated==0 and row.status=='uncertain' and row.error:find('TREATMENT_NOT_APPLIED',1,true),J.encode(r))
     assert(row.treatment_readback:find('Look=Adobe Color',1,true),row.treatment_readback)
-    -- Clean results carry no diagnostic field.
     reset();editPrefs={}
     assert(outcome(call('apply_look',{photo_id=ref(1),look='graphic-bw'}),ref(1)).treatment_readback==nil)
 end)
@@ -2605,6 +2607,31 @@ test('AI components combine into an existing mask',function()
         rejects(function()call('create_mask',{photo_id=ref(),mask_type='radial',mask_id=base.mask_id,operation='add',geometry=radialGeometry()})end,'INVALID_ARGUMENT')
     end)
     controller.getAllMasks=saved;controller.intersectWithCurrentMask=nil
+    assert(ok,e)
+end)
+test('adding an AI component survives a transient mask list and keeps every mask',function()
+    local saved=controller.getAllMasks;local extra,blank={},0
+    controller.getAllMasks=function()
+        if blank>0 then blank=blank-1;return {} end
+        local rows=saved();for _,row in ipairs(rows)do for _,t in ipairs(extra[row.ID] or {})do row.Tools[#row.Tools+1]=t end end;return rows end
+    local pending
+    controller.subtractFromCurrentMask=function(kind,sub)local id=selectedMask;blank=3;pending=function()extra[id]=extra[id] or {};extra[id][#extra[id]+1]={ID='s',Type=kind,Subtype=sub}end end
+    local ok,e=pcall(function()
+        local A=call('create_mask',{photo_id=ref(),mask_type='sky'})
+        local B=call('create_mask',{photo_id=ref(),mask_type='subject'})
+        -- Detection finishes after the controller list was briefly empty.
+        local base=saved;saved=function()if blank==0 and pending then pending();pending=nil end;return base()end
+        local r=call('create_mask',{photo_id=ref(),mask_type='subject',mask_id=A.mask_id,operation='subtract'})
+        assert(r.mask_id==A.mask_id and #r.mask.tools==2,J.encode(r))
+        local list=call('list_masks',{photo_id=ref()}).masks;assert(#list==2)
+        -- Detection never adds: failure reports counts and removes nothing.
+        controller.subtractFromCurrentMask=function()end
+        local ok2,err=pcall(call,'create_mask',{photo_id=ref(),mask_type='sky',mask_id=B.mask_id,operation='subtract'})
+        assert(not ok2 and tostring(err):find('MASK_CREATION_UNCONFIRMED',1,true) and tostring(err):find('masks before 2, after 2',1,true),tostring(err))
+        assert(#call('list_masks',{photo_id=ref()}).masks==2)
+        saved=base
+    end)
+    controller.getAllMasks=saved;controller.subtractFromCurrentMask=nil
     assert(ok,e)
 end)
 print(string.format('\nLua SDK-model tests: %d passed',passed))
