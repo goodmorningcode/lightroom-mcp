@@ -76,7 +76,19 @@ local function exact(c,selector,found)
     end
     return found[1]
 end
-function C.resolve(c,selector)return exact(c,selector,C.matches(c,selector))end
+-- Lightroom returns an object from getPhotoByLocalId even for IDs that are not
+-- photos; only a real photo has a path. resolveMany checks this in bulk.
+local function direct(selector)return selector:match('^%d+$') or selector:find(':',1,true) and not Paths.absolute(selector) end
+local function real(c,photos)
+    local ok,raw=Tasks.pcall(c.batchGetRawMetadata,c,photos,{'path'})
+    local out={};for _,p in ipairs(photos) do local path=ok and raw[p] and raw[p].path;if type(path)=='string' and path~='' then out[#out+1]=p end end
+    return out
+end
+function C.resolve(c,selector)
+    local found=C.matches(c,selector)
+    if #found>0 and direct(selector) then found=real(c,found) end
+    return exact(c,selector,found)
+end
 function C.batchResolver(c)
     local cache={};local identity=C.identity(c)
     return function(selector)
@@ -93,7 +105,7 @@ function C.batchResolver(c)
     end
 end
 function C.lookup(a)
-    local c=C.active(a);local found=C.matches(c,a.photo_id);local page,meta=U.page(found,a)
+    local c=C.active(a);local found=C.matches(c,a.photo_id);if #found>0 and direct(a.photo_id) then found=real(c,found) end;local page,meta=U.page(found,a)
     meta.photos,meta.folder=C.rows(c,page,a.fields,true);meta.ambiguous=#found>1;return meta
 end
 function C.resolveMany(c,refs,options)

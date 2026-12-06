@@ -45,7 +45,22 @@ local function photo(id,path)
     local p={localIdentifier=id,raw={width=4000,height=3000,path=path,rating=0,pickStatus=0,isVirtualCopy=false,fileFormat='RAW',keywords={}},formatted={fileName='photo-'..id..'.dng',title=''},settings={Exposure2012=0,Temperature=5500,Tint=0,CropTop=0,CropLeft=0,CropBottom=1,CropRight=1,ParametricShadowSplit=25,ParametricMidtoneSplit=50,ParametricHighlightSplit=75,ToneCurvePV2012=J.array({0,0,255,255})},snapshots={}}
     function p:getRawMetadata(k)return self.raw[k]end
     function p:getFormattedMetadata(k)return self.formatted[k]end
-    function p:getDevelopSettings()assert(not currentWrite,'Develop reads must remain outside catalog write gates');return copy(self.settings)end
+    function p:getDevelopSettings()
+        assert(not currentWrite,'Develop reads must remain outside catalog write gates');local out=copy(self.settings)
+        -- Like Lightroom, a photo flagged black and white reports no colour keys.
+        if out.ConvertToGrayscale==true then for k in pairs(self.settings) do if k:match('Adjustment%u') or k=='Saturation' or k=='Vibrance' then out[k]=nil end end end
+        return out
+    end
+    -- Only the Treatment switch changes the profile and what renders (p.treatment);
+    -- a plain write of ConvertToGrayscale flips the flag alone. Switching to black
+    -- and white replaces the B&W mix with Lightroom's automatic one.
+    function p:quickDevelopSetTreatment(t)
+        assert(currentWrite,'Treatment switch without gate');assert(t=='grayscale' or t=='color')
+        if self.failTreatment then error('simulated treatment failure') end
+        self.treatment=t;self.treatmentCalls=(self.treatmentCalls or 0)+1;self.settings.ConvertToGrayscale=t=='grayscale'
+        self.settings.Look={Name=t=='grayscale' and 'Adobe Monochrome' or 'Adobe Color',Parameters={ConvertToGrayscale=t=='grayscale'}}
+        if t=='grayscale' then for _,c in ipairs({'Red','Orange','Yellow','Green','Aqua','Blue','Purple','Magenta'}) do self.settings['GrayMixer'..c]=7 end end
+    end
     function p:applyDevelopSettings(s,history,flatten)assert(currentWrite,'SDK write without gate');plainSettings(s);if self.failApply then error('simulated SDK write failure')end;for k,v in pairs(s)do self.settings[k]=copy(v)end
         self.history=self.history or {};self.history[#self.history+1]=history or false
         -- Model of flattened Auto: concrete values are computed immediately.
@@ -98,6 +113,7 @@ end
 local function reset()
     -- Existing recovery tests opt in; default-off behavior is covered separately.
     editPrefs={automaticSnapshots=true}
+    require('Develop').forgetPresets()
     moduleName='library';selectedMask=nil;selectedSpot=nil;controllerHook=nil;createEmpty=false;eyeTool=nil
     afterCommit={};currentWrite=nil;WIN_ENV=false
     local c=collection('catalog','set');c.path=temp..'/catalog-'..uuid()..'.lrcat';c.props={};c.photosById={};c.keywords={};c.queries=0
@@ -110,7 +126,13 @@ local function reset()
         local commits=afterCommit;afterCommit={};for _,commit in ipairs(commits)do commit()end
         assert(ok,e);return 'executed'
     end
-    function c:getPhotoByLocalId(id)assert(not self.inRead,'Lookup nested in read gate');return self.photosById[id]end
+    -- Like Lightroom, an ID that is not a photo still returns an object; it has no path or file name.
+    function c:getPhotoByLocalId(id)
+        assert(not self.inRead,'Lookup nested in read gate');if self.photosById[id] then return self.photosById[id] end
+        self.ghosts=self.ghosts or {};local g=self.ghosts[id]
+        if not g then g=photo(id,nil);g.formatted={};g.raw={rating=0,pickStatus=0};self.ghosts[id]=g end
+        return g
+    end
     function c:getAllPhotos()self.queries=self.queries+1;local out={};for _,p in pairs(self.photosById)do out[#out+1]=p end;return out end
     function c:findPhotos(a)self.lastSearch=a;return self:getAllPhotos()end
     function c:getTargetPhotos()assert(not self.inRead);return self.selected end
@@ -2399,6 +2421,107 @@ test('apply_look batches with snapshots, preconditions and partial outcomes',fun
     assert(p.settings.ConvertToGrayscale==true and p.settings.GrayMixerBlue==-8 and #p.snapshots==1 and r.snapshots[ref(1)])
     assert(outcome(r,ref(1)).changed.GrayMixerOrange==13 and active.photosById[3].settings.ConvertToGrayscale==nil)
     assert(r.look.id=='graphic-bw' and r.look.amount==50 and p.history[#p.history]=='Lightroom MCP: look Graphic Black and White 50%')
+end)
+local function noNulls(changed)for k,v in pairs(changed or {}) do assert(v~=J.null,'null in changed: '..k) end end
+test('black and white looks switch the treatment and colour looks switch back',function()
+    editPrefs={}
+    local p=active.photosById[1];p.settings.Vibrance=10;p.settings.SaturationAdjustmentBlue=-5;p.settings.Look={Name='Adobe Color',Parameters={ConvertToGrayscale=false}}
+    local r=call('apply_look',{photo_id=ref(1),look='graphic-bw'})
+    local row=outcome(r,ref(1))
+    assert(r.updated==1 and row.status=='applied' and p.treatment=='grayscale',J.encode(r))
+    -- The B&W mix lands after the switch, not under Lightroom's automatic mix.
+    assert(p.settings.GrayMixerBlue==-15 and p.settings.GrayMixerOrange==25 and p.settings.Look.Name=='Adobe Monochrome')
+    noNulls(row.changed);assert(row.changed.Vibrance==nil and row.changed.SaturationAdjustmentBlue==nil and row.changed.GrayMixerBlue==-15)
+    -- Already black and white: no second switch (no extra History step).
+    call('apply_look',{photo_id=ref(1),look='grainy-bw'});assert(p.treatmentCalls==1 and p.settings.GrayMixerBlue==-30)
+    for _,amount in ipairs({50,150}) do
+        r=call('apply_look',{photo_id=ref(1),look='film-muted',amount=amount});row=outcome(r,ref(1))
+        assert(r.updated==1 and r.state=='completed' and row.status=='applied',J.encode(r))
+        assert(p.treatment=='color' and p.settings.ConvertToGrayscale==false and p.settings.Look.Name=='Adobe Color');noNulls(row.changed)
+    end
+    assert(p.treatmentCalls==2,'colour look on a colour photo does not switch again')
+    assert(p.settings.GrainAmount==38 and p.settings.SaturationAdjustmentGreen==-23)
+    -- Removing a colour look leaves the treatment alone.
+    assert(Looks.settings('film-muted',0).ConvertToGrayscale==nil and Looks.settings('film-muted',100).ConvertToGrayscale==false)
+end)
+test('every ConvertToGrayscale write goes through the treatment switch',function()
+    editPrefs={}
+    local p=active.photosById[1]
+    -- The model: a plain settings write flips the flag but does not render black and white.
+    active:withWriteAccessDo('x',function()p:applyDevelopSettings({ConvertToGrayscale=true})end)
+    assert(p.settings.ConvertToGrayscale==true and p.treatment==nil)
+    p.settings.Look={Name='Adobe Color',Parameters={ConvertToGrayscale=false}}
+    -- Stale state from such a write: flag already true, profile still colour.
+    local r=call('set_develop_settings',{photo_id=ref(1),settings={ConvertToGrayscale=true,GrayMixerRed=12}})
+    assert(outcome(r,ref(1)).status=='applied' and p.treatment=='grayscale' and p.settings.GrayMixerRed==12,J.encode(r))
+    r=call('set_develop_settings',{photo_id=ref(1),settings={ConvertToGrayscale=false}})
+    assert(outcome(r,ref(1)).status=='applied' and p.treatment=='color')
+    -- Copy carries the treatment of the source.
+    local q=active.photosById[3];call('apply_look',{photo_id=ref(1),look='graphic-bw'})
+    r=call('copy_develop_settings',{source_id=ref(1),target_ids=J.array({ref(3)}),settings=J.array({'ConvertToGrayscale','GrayMixerBlue'})})
+    assert(outcome(r,ref(3)).status=='applied' and q.treatment=='grayscale' and q.settings.GrayMixerBlue==-15,J.encode(r))
+end)
+test('a failed or ignored treatment switch is reported, never applied',function()
+    editPrefs={}
+    local p=active.photosById[1];p.quickDevelopSetTreatment=nil
+    local r=call('apply_look',{photo_id=ref(1),look='graphic-bw',allow_partial=true});local row=outcome(r,ref(1))
+    assert(r.updated==0 and row.status~='applied' and row.error:find('TREATMENT_FAILED',1,true) and p.settings.GrayMixerBlue==nil,J.encode(r))
+    -- Lightroom accepts the call but keeps the colour profile: readback says so.
+    reset();editPrefs={};p=active.photosById[1]
+    function p:quickDevelopSetTreatment()end
+    p.settings.Look={Name='Adobe Color',Parameters={ConvertToGrayscale=false}}
+    r=call('apply_look',{photo_id=ref(1),look='graphic-bw'});row=outcome(r,ref(1))
+    assert(r.updated==0 and row.status=='uncertain' and row.error:find('TREATMENT_NOT_APPLIED',1,true),J.encode(r))
+    assert(row.treatment_readback:find('Look=Adobe Color',1,true),row.treatment_readback)
+    -- Clean results carry no diagnostic field.
+    reset();editPrefs={}
+    assert(outcome(call('apply_look',{photo_id=ref(1),look='graphic-bw'}),ref(1)).treatment_readback==nil)
+end)
+test('changed never lists keys with null values',function()
+    local out=U.changed({Brightness=50,Exposure2012=0,Shadows=5},{Exposure2012=.35,Shadows=J.null})
+    assert(out.Exposure2012==.35 and out.Brightness==nil and out.Shadows==nil)
+    editPrefs={}
+    local p=active.photosById[1];p.settings.Brightness=50;p.settings.Contrast=25
+    local original=p.applyDevelopSettings
+    function p:applyDevelopSettings(s,h,f)original(self,s,h,f);self.settings.Brightness=nil;self.settings.Contrast=nil end
+    local r=call('apply_auto_adjustments',{photo_id=ref(1),tone=true});local row=outcome(r,ref(1))
+    noNulls(row.changed);assert(row.changed.Exposure2012==.35 and row.changed.Brightness==nil,J.encode(r))
+end)
+test('IDs that are not photos are rejected although Lightroom returns an object',function()
+    assert(active:getPhotoByLocalId(999999999),'model returns an object like Lightroom')
+    rejects(function()call('get_photo_metadata',{photo_id='999999999',profile='labels'})end,'PHOTO_NOT_FOUND')
+    rejects(function()call('get_develop_settings',{photo_id=scoped(999)})end,'PHOTO_NOT_FOUND')
+    rejects(function()call('set_develop_settings',{photo_id='999',settings={Exposure2012=1}})end,'PHOTO_NOT_FOUND')
+    rejects(function()call('apply_look',{photo_ids=J.array({ref(1),'999'}),look='graphic-bw'})end,'PHOTO_NOT_FOUND')
+    local r=call('resolve_photo',{photo_id='999'});assert(r.total==0,J.encode(r))
+    assert(call('get_photo_metadata',{photo_id=ref(1),profile='labels'}).photo_ref==ref(1))
+end)
+test('first Develop switch waits for repeated module and selection requests before writing',function()
+    local View=imports.LrApplicationView;local switch,sleep=View.switchToModule,imports.LrTasks.sleep
+    local selectPhotos=active.setSelectedPhotos;local switches,selects,ticks,pending=0,0,0,nil
+    -- Lightroom ignores the first requests while it loads, then applies the module a few ticks later.
+    View.switchToModule=function(name)switches=switches+1;if switches>=2 then pending=3 end end
+    function active:setSelectedPhotos(p,others)selects=selects+1;if selects>=2 then selectPhotos(self,p,others) end end
+    imports.LrTasks.sleep=function()ticks=ticks+1;if pending then pending=pending-1;if pending==0 then moduleName='develop';pending=nil end end end
+    local ok,e=pcall(function()
+        local r=call('create_mask',{photo_id=ref(1),mask_type='subject'})
+        assert(r.mask_id and switches>=2 and selects>=2 and ticks>=5,J.encode(r))
+        -- Never settling: nothing is written and the error says so.
+        reset();moduleName='library';View.switchToModule=function()end
+        rejects(function()call('create_mask',{photo_id=ref(1),mask_type='subject'})end,'DEVELOP_CONTEXT_UNAVAILABLE')
+        assert(next(active.photosById[1].masks or {})==nil and #active.photosById[1].snapshots==0)
+    end)
+    View.switchToModule=switch;active.setSelectedPhotos=selectPhotos;imports.LrTasks.sleep=sleep
+    assert(ok,e)
+end)
+test('preset folder listing reads no preset names and lookups reuse a short index',function()
+    local reads=0
+    for i=1,30 do local q=presets[1];presets[#presets+1]={name='P'..i,uuid=uuid(),settings={},getName=function(self)reads=reads+1;return self.name end,getUuid=function(self)reads=reads+1;return self.uuid end,getSetting=q.getSetting,getFile=q.getFile} end
+    local r=call('list_develop_presets',{});assert(r.total==31 and r.folders[1].count==31 and reads==0,J.encode(r))
+    call('list_develop_presets',{query='p1'});local first=reads;assert(first>0)
+    call('list_develop_presets',{query='p2'});call('get_develop_preset',{preset_name='P3'});assert(reads==first,'index reused')
+    call('create_develop_preset',{photo_id=ref(1),preset_name='Checkpoint',settings=J.array({'Exposure2012'})})
+    r=call('list_develop_presets',{query='checkpoint'});assert(r.total==1,'creating a preset refreshes the index')
 end)
 -- Displayed-space mask geometry: orientation, crop and crop angle.
 local function near(a,b,tol)return math.abs(a-b)<(tol or 1e-5) end

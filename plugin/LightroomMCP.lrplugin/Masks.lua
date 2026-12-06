@@ -13,7 +13,7 @@ end
 table.sort(keys)
 function M.supported()return Context.supported(required)end
 local function open(a,ctx)
-    local s=Context.open(a,required,ctx);s.call('goToMasking');return s
+    local s=Context.open(a,required,ctx);s.enter('goToMasking');return s
 end
 local function masks(s)
     local raw=s.call('getAllMasks') or {};local out=J.array()

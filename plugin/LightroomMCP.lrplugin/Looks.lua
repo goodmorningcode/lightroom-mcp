@@ -182,6 +182,10 @@ function L.settings(id,amount)
             out[key]=clamp(round(v),lo,hi)
         end
     end
+    -- A colour look is a colour treatment: applied (amount > 0) to a black and
+    -- white photo it switches the photo back to colour. Removing it (amount 0)
+    -- leaves the treatment alone.
+    if out.ConvertToGrayscale==nil and t>0 then out.ConvertToGrayscale=false end
     return out
 end
 function L.historyName(id,amount)return 'Lightroom MCP: look '..L.BY_ID[id].name..' '..tostring(amount)..'%' end
@@ -191,7 +195,7 @@ function L.apply(a,ctx)
     local settings=L.settings(a.look,amount);local history=L.historyName(a.look,amount)
     local c=C.active(a);local batch=C.resolveMany(c,a.photo_ids or {a.photo_id},{allow_partial=a.allow_partial})
     local result=D.guarded(c,batch.photos,a,function(current)V.edit(current,settings);return U.sdk(settings)end,
-        function(photo,value)photo:applyDevelopSettings(value,history)end,ctx)
+        function(photo,value,current)D.write(photo,value,history,current)end,ctx)
     result.look={id=a.look,name=L.BY_ID[a.look].name,amount=amount}
     result.history_name=history
     return D.mapped(result,batch)

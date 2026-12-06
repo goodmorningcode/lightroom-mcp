@@ -30,17 +30,42 @@ function Context.open(a,names,ctx)
         if require('EditPreferences').snapshot(a) then self.snapshot_name=D.snapshot({catalog_id=a.catalog_id,photo_id=self.photo_ref,name='Before Lightroom MCP local edit'}).name end
         self.guard()
     end
-    local changed=c:getTargetPhoto()~=p or #c:getTargetPhotos()~=1 or View.getCurrentModuleName()~='develop'
+    local function holds()
+        return c:getTargetPhoto()==p and #(c:getTargetPhotos() or {})==1 and View.getCurrentModuleName()=='develop'
+    end
+    local function request()
+        if c:getTargetPhoto()~=p or #(c:getTargetPhotos() or {})~=1 then c:setSelectedPhotos(p,{p}) end
+        if View.getCurrentModuleName()~='develop' then View.switchToModule('develop') end
+    end
+    -- Before anything is written: Lightroom may ignore a selection or module request
+    -- while the previous one is still loading (first switch into Develop, virtual
+    -- copies, a background Lightroom). Repeat the request every quarter second
+    -- until the context holds for five consecutive checks; only a change after
+    -- work has started is DEVELOP_CONTEXT_CHANGED.
+    function self.settle()
+        local stable=0
+        for attempt=0,160 do
+            if ctx then ctx.check_cancel() end
+            if holds() then stable=stable+1;if stable>=5 then return end
+            else stable=0;if attempt%5==0 then request() end end
+            Tasks.sleep(.05)
+        end
+        U.fail('DEVELOP_CONTEXT_UNAVAILABLE','Lightroom did not show this photo alone in Develop; nothing was changed. Select it and retry')
+    end
+    -- A navigation call made before any write (goToMasking, goToRemove): the
+    -- context is allowed to settle again afterwards.
+    function self.enter(name,...)
+        local result={Controller[name](...)}
+        if not holds() then self.settle() end
+        self.guard();return unpack(result)
+    end
     if c:getTargetPhoto()~=p then
         -- Selecting a photo outside the active source can silently clear selection.
         local folder=c:getFolderByPath(Path.parent(p:getRawMetadata('path')))
         U.check(folder,'PHOTO_SOURCE_UNAVAILABLE','Open this photo in Lightroom before using local editing tools')
         c:setActiveSources({folder})
     end
-    if c:getTargetPhoto()~=p or #c:getTargetPhotos()~=1 then c:setSelectedPhotos(p,{p}) end
-    if View.getCurrentModuleName()~='develop' then View.switchToModule('develop') end
-    -- Allow Camera Raw to activate the newly selected photo before controller calls.
-    if changed then Tasks.sleep(.2) end
+    if not holds() then request();self.settle() end
     self.guard()
     return self
 end

@@ -9,6 +9,12 @@
 - `list_collections` returns IDs and can include smart-collection rules; `create_collection` can create a collection set.
 - `analyze_photos` measures exposure, focus (whole frame and sharpest region, ranked within the call), near-duplicates and scene/edit groups (capture time, camera, colour and layout, EV100 with per-photo exposure offsets) for up to 200 photos from Lightroom preview pixels, without returning images. Compact output by default; `detail` gives full numbers.
 - `apply_look` applies one of ten built-in looks (clean soft, muted film, warm bright, cool cinematic, soft pastel, flat light contrast, matte fade, moody dark, graphic and grainy black and white) to one photo or up to 1000 in one call, scaled by `amount` (0 removes it, up to 150). Looks only change point and parametric curves, HSL, Color Grading, Calibration, presence, grain and vignette, never exposure, white balance or basic tone.
+- Writing `ConvertToGrayscale` (looks, `set_develop_settings`, `copy_develop_settings`) switches Lightroom's Treatment, so black and white really renders in black and white; the B&W mix is written after the switch, and a result is only `applied` when the profile agrees. A colour look applied to a black and white photo switches it back to colour.
+- `apply_look` with an `amount` other than 100 no longer reports a readback mismatch on photos left black and white; a mismatch names the differing keys.
+- Photo IDs that are not photos in the catalog are rejected with `PHOTO_NOT_FOUND` by every tool.
+- `changed` no longer lists keys Lightroom stopped reporting as `null`.
+- Masks and cleanup tools wait for Lightroom to finish switching to Develop and selecting the photo before changing anything, so the first call after other work no longer fails with `DEVELOP_CONTEXT_CHANGED`.
+- `list_develop_presets` without arguments reads only folder names and counts; preset lookups reuse a short-lived index.
 - Develop writes appear as named "Lightroom MCP: ..." steps in Lightroom's History panel.
 - Single-photo Develop writes without snapshots save one fewer progress file.
 - Mask geometry is now given and returned in displayed coordinates (after rotation and crop, 0..1 from the top-left of the photo as previewed); linear `angle` 0 is strongest at the top, fading downward. `space: "native"` keeps the old uncropped native form. `geometry.type` is optional, `list_masks` returns radial/linear geometry, and results flag `geometry_approximate` when perspective/Upright is active.

@@ -39,16 +39,17 @@ function U.expect(current,expected)
     for k,v in pairs(expected) do U.check(volatile[k] or U.equal(current[k],v),'STALE_EDIT','Develop setting changed: '..tostring(k)) end
 end
 -- Keys whose value differs, with the new value. Nested values other than flat
--- number lists (look tables, mask lists) are reported by name only.
+-- number lists (look tables, mask lists) are reported by name only. Keys that
+-- Lightroom stops reporting (legacy keys, colour keys of a B&W photo) are not
+-- changes and never appear as null.
 function U.changed(before,after)
     local out={}
     local function bulky(v)
-        if type(v)~='table' or v==J.null then return false end
+        if type(v)~='table' then return false end
         for _,x in pairs(v) do if type(x)~='number' then return true end end
         return false
     end
-    for k,v in pairs(after) do if not U.equal(before[k],v) then out[k]=bulky(v) and '(nested)' or U.clone(v) end end
-    for k in pairs(before) do if after[k]==nil then out[k]=J.null end end
+    for k,v in pairs(after) do if v~=J.null and not U.equal(before[k],v) then out[k]=bulky(v) and '(nested)' or U.clone(v) end end
     return out
 end
 -- Rows that differ only by photo_ref become one entry listing every photo.

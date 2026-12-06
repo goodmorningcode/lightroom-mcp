@@ -63,6 +63,43 @@ function D.historyName(settings)
     local text=#labels>1 and table.concat(labels,', ',1,#labels-1)..' and '..labels[#labels] or (labels[1] or 'settings')
     return 'Lightroom MCP: '..text
 end
+-- The one settings write. In current Lightroom, writing ConvertToGrayscale alone
+-- flips the flag but keeps the colour profile and rendering; the Treatment switch
+-- changes the profile. It runs first so the remaining keys (B&W mix) land on the
+-- switched photo. A photo already in the wanted treatment is not switched (that
+-- would add a History step and could replace a chosen colour profile). Must run
+-- inside catalog write access; current is the state read before the write.
+local lookIsGray
+function D.write(photo,settings,history,current,flatten)
+    local gray=settings.ConvertToGrayscale
+    if type(gray)=='boolean' and not(current and D.treatmentHolds(current,gray)) then
+        local ok,err=import('LrTasks').pcall(function()
+            -- Flag already set but profile disagrees (written without a switch):
+            -- leave the stale treatment first so the switch is not a no-op.
+            if current and current.ConvertToGrayscale==gray and lookIsGray(current)==not gray then
+                photo:quickDevelopSetTreatment(gray and 'color' or 'grayscale')
+            end
+            photo:quickDevelopSetTreatment(gray and 'grayscale' or 'color')
+        end)
+        U.check(ok,'TREATMENT_FAILED','Lightroom could not switch the photo to '..(gray and 'black and white' or 'colour')..'; Develop settings not written: '..tostring(err))
+    end
+    photo:applyDevelopSettings(settings,history,flatten)
+end
+-- Whether the profile/look agrees with the treatment: true/false, or nil when
+-- Lightroom reports no look to judge by.
+function lookIsGray(s)
+    local look=s.Look
+    if type(look)~='table' then return nil end
+    if type(look.Parameters)=='table' and type(look.Parameters.ConvertToGrayscale)=='boolean' then return look.Parameters.ConvertToGrayscale end
+    if type(look.Name)=='string' then local n=look.Name:lower();return n:find('monochrome',1,true)~=nil or n:find('b&w',1,true)~=nil end
+    return nil
+end
+function D.treatmentHolds(s,gray)
+    local lookGray=lookIsGray(s)
+    if s.ConvertToGrayscale==gray and (lookGray==nil or lookGray==gray) then return true end
+    local look=type(s.Look)=='table' and s.Look or {}
+    return false,'ConvertToGrayscale='..tostring(s.ConvertToGrayscale)..' Look='..tostring(look.Name)..' Look.ConvertToGrayscale='..tostring(type(look.Parameters)=='table' and look.Parameters.ConvertToGrayscale)
+end
 local function mutate(c,photos,a,prepare,apply,ctx,expectedFor)
     local Tasks=import 'LrTasks'
     local Date=import 'LrDate'
@@ -163,7 +200,7 @@ local function mutate(c,photos,a,prepare,apply,ctx,expectedFor)
             C.write(c,'Lightroom MCP Develop chunk',function()
                 for i=first,last do
                     local row=rows[i-first+1];row.status='uncertain'
-                    local applied,message=Tasks.pcall(measure,'sdk_apply',apply,photos[i],prepared[i])
+                    local applied,message=Tasks.pcall(measure,'sdk_apply',apply,photos[i],prepared[i],before[i])
                     if not applied then row.error=tostring(message);break end
                     row.status='applied'
                 end
@@ -180,8 +217,14 @@ local function mutate(c,photos,a,prepare,apply,ctx,expectedFor)
                 if readOk then
                     settings[i]=value
                     if row.status=='applied' and prepare then
-                        local matches=true;for key,wanted in pairs(prepared[i]) do if not U.equal(value[key],wanted) then matches=false end end
-                        if not matches then row.status='uncertain';row.error='Develop readback differs from requested values; inspect before retrying' end
+                        local differs={};for key,wanted in pairs(prepared[i]) do if not U.equal(value[key],wanted) then differs[#differs+1]=key end end
+                        table.sort(differs)
+                        if #differs>0 then row.status='uncertain';row.error='Develop readback differs from requested values ('..table.concat(differs,', ',1,math.min(#differs,8))..(#differs>8 and ', ...' or '')..'); inspect before retrying' end
+                        local gray=prepared[i].ConvertToGrayscale
+                        if type(gray)=='boolean' then
+                            local holds,seen=D.treatmentHolds(value,gray)
+                            if not holds then row.status='uncertain';row.error='TREATMENT_NOT_APPLIED: Lightroom did not switch the photo to '..(gray and 'black and white' or 'colour')..'; inspect before retrying';row.treatment_readback=seen end
+                        end
                     end
                 else row.status='uncertain';row.error=tostring(value) end
             end
@@ -227,7 +270,7 @@ local function mapped(result,batch)
     for _,row in ipairs(result.photos) do
         if row.snapshot_name then snapshots[row.photo_ref]=row.snapshot_name end
         if row.status~='applied' then clean=false end
-        rows[#rows+1]={photo_ref=row.photo_ref,status=row.status,changed=row.changed,error=row.error,message=row.message}
+        rows[#rows+1]={photo_ref=row.photo_ref,status=row.status,changed=row.changed,error=row.error,message=row.message,treatment_readback=row.treatment_readback}
     end
     out.results=U.group(rows)
     if next(snapshots) then out.snapshots=snapshots end
@@ -364,7 +407,7 @@ function D.resolve(current,settings,relative,offset)
 end
 function D.set(a,ctx)
     local c=C.active(a)
-    local function apply(photo,settings)photo:applyDevelopSettings(settings,D.historyName(settings))end
+    local function apply(photo,settings,current)D.write(photo,settings,D.historyName(settings),current)end
     if a.photo_id then
         V.settings(a.settings,a.relative)
         return mapped(mutate(c,{C.resolve(c,a.photo_id)},a,function(current)return D.resolve(current,a.settings,a.relative)end,apply,ctx))
@@ -390,18 +433,35 @@ function D.copy(a,ctx)
     end
     local batch=C.resolveMany(c,a.target_ids,{allow_partial=a.allow_partial});local photos=batch.photos
     for _,p in ipairs(photos) do U.check(p~=source,'INVALID_TARGET','Source must not also be a target') end
-    return mapped(mutate(c,photos,a,function(current)V.edit(current,settings);return U.sdk(settings)end,function(photo,value)photo:applyDevelopSettings(value,'Lightroom MCP: copy '..(a.settings and D.historyName(value):sub(16) or 'all settings'))end,ctx),batch)
+    return mapped(mutate(c,photos,a,function(current)V.edit(current,settings);return U.sdk(settings)end,function(photo,value,current)D.write(photo,value,'Lightroom MCP: copy '..(a.settings and D.historyName(value):sub(16) or 'all settings'),current)end,ctx),batch)
 end
-local function entries(scope)
+-- Reading a preset's name and UUID is a yielding SDK call each, so a full
+-- index of several hundred presets costs seconds. It is kept briefly for
+-- repeated lookups and dropped when this plug-in creates a preset.
+local index,indexed
+local INDEX_SECONDS=15
+function D.forgetPresets()index=nil end
+local function pluginEntries()
     local out={}
-    for _,folder in ipairs(scope~='plugin' and App.developPresetFolders() or {}) do
-        local folderName=folder:getName()
-        for _,preset in ipairs(folder:getDevelopPresets()) do out[#out+1]={object=preset,name=preset:getName(),uuid=preset:getUuid(),folder=folderName,scope='lightroom'} end
-    end
-    for _,preset in ipairs(scope~='lightroom' and App.getDevelopPresetsForPlugin(_PLUGIN) or {}) do
+    for _,preset in ipairs(App.getDevelopPresetsForPlugin(_PLUGIN) or {}) do
         out[#out+1]={object=preset,name=preset:getName(),uuid=preset:getUuid(),folder='Plugin Develop Presets',scope='plugin'}
     end
     return out
+end
+local function entries(scope)
+    if scope=='plugin' then return pluginEntries() end
+    local now=import('LrDate').currentTime()
+    if not index or now-indexed>INDEX_SECONDS or now<indexed then
+        local out={}
+        for _,folder in ipairs(App.developPresetFolders() or {}) do
+            local folderName=folder:getName()
+            for _,preset in ipairs(folder:getDevelopPresets()) do out[#out+1]={object=preset,name=preset:getName(),uuid=preset:getUuid(),folder=folderName,scope='lightroom'} end
+        end
+        for _,e in ipairs(pluginEntries()) do out[#out+1]=e end
+        index,indexed=out,now
+    end
+    if scope==nil then return index end
+    local out={};for _,e in ipairs(index) do if e.scope==scope then out[#out+1]=e end end;return out
 end
 local function summary(e)
     return {name=e.name,uuid=e.uuid,folder=e.folder,scope=e.scope,visible_in_develop=e.scope=='lightroom'}
@@ -418,17 +478,22 @@ end
 -- No folder or query: folders with counts. Otherwise matching presets, paged;
 -- the default lightroom scope is left out; scope=plugin means not visible in Develop.
 function D.list(a)
-    C.active(a);local all=entries()
+    C.active(a)
     if a.folder==nil and a.query==nil then
-        local byKey,folders={},J.array()
-        for _,e in ipairs(all) do
-            local key=e.scope..'\0'..e.folder;local f=byKey[key]
-            if not f then f={name=e.folder,count=0,scope=e.scope~='lightroom' and e.scope or nil};byKey[key]=f;folders[#folders+1]=f end
-            f.count=f.count+1
+        -- Folder names and counts only: no per-preset SDK call.
+        local byKey,folders,total={},J.array(),0
+        local function add(name,scope,count)
+            if count==0 then return end
+            local key=scope..'\0'..name;local f=byKey[key]
+            if not f then f={name=name,count=0,scope=scope~='lightroom' and scope or nil};byKey[key]=f;folders[#folders+1]=f end
+            f.count=f.count+count;total=total+count
         end
+        for _,folder in ipairs(App.developPresetFolders() or {}) do add(folder:getName(),'lightroom',#(folder:getDevelopPresets() or {})) end
+        add('Plugin Develop Presets','plugin',#(App.getDevelopPresetsForPlugin(_PLUGIN) or {}))
         table.sort(folders,function(x,y)if x.name==y.name then return tostring(x.scope)<tostring(y.scope) end;return x.name<y.name end)
-        return {folders=folders,total=#all}
+        return {folders=folders,total=total}
     end
+    local all=entries()
     local q=a.query and a.query:lower();local rows={}
     for _,e in ipairs(all) do
         if (a.folder==nil or e.folder==a.folder) and (q==nil or e.name:lower():find(q,1,true)) then rows[#rows+1]=e end
@@ -472,7 +537,7 @@ function D.create(a)
     for _,e in ipairs(entries('plugin')) do U.check(e.name~=a.preset_name,'PRESET_EXISTS','Use a new checkpoint name') end
     for _,k in ipairs(a.settings) do U.check(settings[k]~=nil,'SETTING_UNAVAILABLE','Source has no setting '..k);captured[k]=settings[k] end
     V.curves(captured)
-    local preset=App.addDevelopPresetForPlugin(_PLUGIN,a.preset_name,U.sdk(captured))
+    local preset=App.addDevelopPresetForPlugin(_PLUGIN,a.preset_name,U.sdk(captured));D.forgetPresets()
     U.check(preset,'PRESET_CREATE_FAILED','Lightroom did not create the checkpoint')
     local result={name=preset:getName(),uuid=preset:getUuid(),scope='plugin',visible_in_develop=false,source_photo_ref=C.ref(c,p),settings_verified=false}
     local ok,stored=import('LrTasks').pcall(function()return U.clone(preset:getSetting())end)

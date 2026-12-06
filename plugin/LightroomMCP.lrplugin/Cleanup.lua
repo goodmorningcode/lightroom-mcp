@@ -33,7 +33,7 @@ end
 function R.open(a,ctx)
     local eye=a.tool=='red_eye' or a.tool=='pet_eye'
     local method=eye and 'goToEyeCorrection' or 'goToRemove'
-    local s=Context.open(a,{method},ctx);s.call(method,a.tool)
+    local s=Context.open(a,{method},ctx);s.enter(method,a.tool)
     return {photo_ref=s.photo_ref,tool=a.tool,requires_user_interaction=true,correction_applied=false,
         message=eye and 'Click or drag over the eye in Lightroom to apply the correction.' or 'Draw over the area in Lightroom to create a cleanup correction.'}
 end
