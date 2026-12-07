@@ -4636,7 +4636,7 @@
   },
   {
     "name": "create_mask",
-    "description": "Create an AI mask (subject, sky, background; people = all people, LrC 12+, fails if none are found) or a radial/linear mask (needs geometry; neutral until set_mask_settings). With mask_id and operation, add/subtract/intersect an AI part. Selects the photo and opens Develop.",
+    "description": "Create a subject, sky or background AI mask, or a radial/linear mask (needs geometry; neutral until set_mask_settings). With mask_id and operation, add/subtract/intersect an AI part. Selects the photo and opens Develop.",
     "backend": "lightroom",
     "write": true,
     "inputSchema": {
@@ -4654,7 +4654,6 @@
             "subject",
             "sky",
             "background",
-            "people",
             "radial",
             "linear"
           ]
@@ -4801,7 +4800,6 @@
             "subject",
             "sky",
             "background",
-            "people",
             "radial",
             "linear"
           ]
@@ -4941,8 +4939,7 @@
               "enum": [
                 "subject",
                 "sky",
-                "background",
-                "people"
+                "background"
               ]
             }
           }
