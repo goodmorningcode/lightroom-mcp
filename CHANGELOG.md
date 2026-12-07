@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.1 (December 2026)
+
+- The Lightroom edit skill now matches the reference’s tonal range and highlight transitions before refining its colours. The guide explains when bitmap measurements can help and compares the reference with the target’s own light.
+
 ## 1.3.0 (December 2026)
 
 - Reference matching is now done by the assistant. Say "match the reference edit" (the whole edit, local adjustments included) or "match the reference color grade" (tone and color only). It matches the visible treatment from a screenshot, pasted image or catalog preview.

@@ -1,37 +1,34 @@
 # Match a reference
 
-Work from the rendered picture. A pasted image, screenshot or viewable file is enough. For a catalog reference, use `get_photo_preview`. If the image is unavailable, ask for a viewable copy. Choose settings for the target from what you can see in the two pictures.
+Use the rendered picture. A screenshot or pasted image is enough. For a catalog reference, use `get_photo_preview`. Treat the reference as a visual goal and choose settings for the target's own light.
 
-“Match the colour grade”, “look”, “colours” or “tones” means global tone and colour. “Match the edit” also includes visible local treatment where it suits the target. Preserve its crop, geometry and retouching.
+“Colour grade”, “look” and “tones” mean global tone and colour. “The edit” can include visible local work. Honour a global-only or no-masks request. Preserve the target’s crop, geometry and retouching. Begin from a clean baseline when the person asks for a fresh version.
 
-## Read the pictures together
+## Read the light and mood
 
-Capture the target with `capture_edit_baseline`, or one representative per edit group. View both frames at a similar size, and see where the eye lands in each. How do light and colour hold it there? Describe the intended result in a checkable sentence, such as “a warm, luminous face against a cool, quiet room.” Compare corresponding areas. A larger area of sky can brighten the frame average even when the faces already match.
+Capture the target with `capture_edit_baseline`. View both pictures at a similar size and describe the reference in one sentence that you could check against the edit. Identify what draws the eye, where the picture gets its contrast, and which colours carry the feeling.
 
-Work from the largest meaningful difference, using the cues that matter to the picture.
+Compare like with like. Look at lit and shaded parts of a face, rock face or neutral surface before comparing frame averages. A larger area of sky changes the average even when the subjects match. Notice what comes from the source light and composition. Broad daylight can take on the colour relationships of a reference shot in a narrow shaft of sun while retaining broader patches of light.
 
-- **Tone and contrast.** Separate the picture-wide range from contrast within the subject. A dark room and bright catchlights can surround a gently modelled face. Find a genuinely dark area and the tones above it. A raised black floor, open shadow detail and a muted palette are different things, even when all are called fade.
-- **Highlights.** Follow a bright textured surface into the light. Check whether detail gradually softens into a highlight or ends abruptly. A white specular glint alone does not establish harsh roll-off.
-- **Colour.** Name the dominant colours and compare each one's hue, chroma and lightness independently, including in shade. Read skin and plausible neutral surfaces in light and shadow for casts. A warm highlight and cool shadow need a different treatment from a whole-frame white-balance shift. For monochrome, compare how subjects and colours separate as greys.
-- **Detail and local light.** At comparable magnification, distinguish grain in an even midtone from edge sharpness and fine texture. A small screenshot may not resolve these. Observe where glow, haze or local light starts and ends. Look for halos near bright edges, a veil across the room or a gradual darkening toward the corners.
+## Match tone before colour
 
-### Use measurements when they help settle a decision
+1. **Place the subject in the tonal range.** Fit exposure to the target, then decide what should stay dark and which bright surfaces should retain texture. Judge overall contrast and contrast within the subject separately. Keep deep shadows when they anchor the picture. Lift only the detail that matters. Check a genuinely dark object before lifting the black point. A raised black point, open shadows and muted colours each produce a different kind of softness.
+2. **Shape the transition into highlights.** Compare an actual bright surface, such as a cloud or fabric, across its lit edge. Use Highlights, Whites or the upper part of the curve to hold texture and soften the transition where the reference calls for it. If the tone change is substantial, inspect it before choosing the palette. A denser grade often makes colour feel stronger on its own.
+3. **Build the palette around one or two colours.** Fit white balance to the light and preserve deliberate casts. Compare the hue, brightness and saturation of the meaningful colours separately. Use HSL when a colour range needs to change and Color Grading or RGB curves when warmth or coolness varies with tone. Warm rock or grass can need amber through the brighter midtones while shaded rock stays blue-green. Check whether the warmth reaches the surfaces that carry the picture and whether the sky still reads naturally. Check the actual grass for muddy yellow-green before pushing the hue further.
+4. **Finish selectively.** Judge grain, edge detail and haze at comparable magnification. Add them only when the visible match improves. For a whole-edit match, place any local adjustments on the target where its light calls for them.
 
-With the active `catalog_id`, call `analyze_photos` with `photo_ids` and `include: ["color"]` for catalog previews. The same call accepts up to five reference JPEGs in allowed folders through `files`. For a pasted-only reference, compare by eye. The colour readout summarises the whole frame at up to 256 pixels on the long edge.
+Start with restrained moves and push them when the difference still reads clearly at viewing size. Combine settings whose effects can be judged together in one `set_develop_settings` call. For a series, use the [batch workflow](batch-execution.md) for shared treatment and fit exposure and white balance per photo.
 
-| Field in `col` | What it measures | How to use it |
-| --- | --- | --- |
-| `t` | Luma percentiles 1, 5, 25, 50, 75, 95 and 99 on a 0–255 scale | Check darks, midtones and highlights against comparable objects. A large area of sky can shift these numbers. |
-| `c` | Mean chroma | Check an impression of overall colour intensity when both frames contain similar colours. |
-| `n` | Dark, midtone and light near-neutrals, each as `[share %, a, b]`. Positive a leans magenta, negative a green, positive b yellow and negative b blue. | Locate a possible cast, then check a plausible neutral in the relevant light. |
-| `h` | Red/pink, orange, yellow, green, cyan, blue and purple, each as `[share %, L, chroma, hue°]` | Compare lightness, intensity and hue for colours that matter in both frames. The orange group can include skin, brick and wood together. |
+## Measure when it can settle a decision
 
-Oklab lightness, chroma and a/b values use a ×100 scale. A group under 1% of the frame appears as `0`. Use the pictures themselves for subject contrast, highlight transitions, grain, edge detail and local light.
+With the active `catalog_id`, `analyze_photos` with `photo_ids` and `include: ["color"]` measures catalogue previews. The same call accepts up to five reference JPEGs in allowed folders through `files`. For a pasted image, compare by eye. The colour readout summarises the whole frame at up to 256 px on the long edge.
 
-## Fit and check the target
+- `t` gives luma percentiles 1, 5, 25, 50, 75, 95 and 99 on a 0–255 scale. Use them to check the tonal range when the pictures contain comparable areas.
+- `c` gives mean chroma. `n` gives dark, middle and light near-neutrals as `[share %, a, b]`. Positive a leans magenta and negative a green. Positive b leans yellow and negative b blue.
+- `h` gives red/pink, orange, yellow, green, cyan, blue and purple groups as `[share %, L, chroma, hue°]`. Compare shared colours and check the actual objects in the preview. Orange can include skin, brick and wood together.
 
-Set exposure and white balance for the target's light, then shape broad tone with Basic controls or a curve. Use HSL for a colour-range difference, Color Grading for a cast that varies by tone, and local adjustments only when a whole-edit match calls for them. For example, if both faces have similar brightness but the target's room competes with the subject, preserve face exposure and identify what draws the eye. If green walls are too vivid, reduce green saturation. If only a bright patch needs attention and the request covers local work, adjust that patch. If dark percentiles suggest a lifted floor, inspect an actual dark object first. A brighter room may explain the number without requiring faded blacks.
+Oklab lightness, chroma and a/b values use a ×100 scale. A group under 1% appears as `0`. Use the pictures themselves for subject contrast, highlight transitions, grain and local light.
 
-Apply the decided global changes together with `set_develop_settings`. For a series, use the [batch workflow](batch-execution.md) for the shared treatment, fitting exposure and white balance to each photo and placing any needed local work on the appropriate area.
+## Check the edit
 
-Follow the review preferences. When comparison is enabled or requested, view the edited target beside the reference at a similar size. Check the subject first, then the shadow floor, highlights and dominant colours. Correct the largest visible mismatch and stop when the treatment reads consistently across the scenes. Describe the result as a visual match and mention a material remaining difference, such as harder light on the target's face.
+Follow review preferences. When a comparison is useful, look at the current image beside the reference and baseline. Check the subject first, then the shadow depth, highlight detail and dominant colours. Correct the largest remaining mismatch. If repeated colour or texture changes leave the picture with the wrong weight, revisit the tone. Describe the result in terms of visible light and colour and mention any material remaining difference.

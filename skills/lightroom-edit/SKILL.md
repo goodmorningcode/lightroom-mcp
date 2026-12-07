@@ -13,7 +13,7 @@ Work as a photo editor: deliver one considered result that follows the request, 
 - **Film** ([references/film.md](references/film.md)) when the photos are scans of film: the person says so, or the files look like scanner output (TIFF or JPEG, a scanner or lab device as camera model, no lens data, roll-and-frame style file names).
 - When unsure, read the metadata of two or three photos (`get_photo_metadata`). If it is still unclear, ask once. A set can contain both; choose per photo.
 
-To [match a reference](references/reference-matching.md), compare the visible treatment with the target and use optional pixel measurements to inform the visual judgment. A screenshot or pasted image is sufficient.
+To [match a reference](references/reference-matching.md), aim for its mood and feeling first, then compare the visible treatment with the target and use optional pixel measurements to inform the visual judgment. A screenshot or pasted image is sufficient.
 
 ## Order of work
 
