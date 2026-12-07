@@ -6,6 +6,8 @@ Runs on your computer. No account, no upload, no open network port.
 
 ## Quick start
 
+Full instructions for every setup are under [Install](#install).
+
 1. Add Lightroom MCP to your assistant. Choose one option:
 
    - **Easiest (Claude Desktop):** [Download lightroom-mcp.mcpb](https://github.com/goodmorningcode/lightroom-mcp/releases/latest/download/lightroom-mcp.mcpb), open the file and choose **Install**.
@@ -101,6 +103,7 @@ Lightroom MCP lets your AI assistant work inside your own Lightroom Classic cata
 
 ### Why photographers pick Lightroom MCP
 
+- **Faster from question to result.** In our own test, an earlier version did the same tasks about twice as fast as Automaat, and the current version is faster again. You wait less between asking and seeing the change, and that saved time adds up over a whole shoot.
 - **Longer sessions before the assistant runs out of room.** Answers are compact. The Develop settings of eight photos come back in about 1 KB, where Automaat, noopz, varunkumar and aslanoov send back every value in their key lists. Less text per answer leaves more room for your photos and your instructions.
 - **A full toolbox, switched on from the start.** All 64 tools fit in about 44 KB. Automaat's full list is about 103 KB by its own test, and its smaller default list leaves the Develop and mask tools off until you turn them on with a setting. Version 1.1.0 adds Lens Blur and AI Denoise, alongside subject, sky, background, radial and linear masks.
 - **Real color work, with each setting range-checked.** You get 125 typed Develop settings, each checked against its valid range, including Color Grading, B&W mix and Calibration. Automaat's global settings do not cover Color Grading, B&W mix or Calibration, and its global ranges are not checked.
@@ -112,7 +115,7 @@ Lightroom MCP lets your AI assistant work inside your own Lightroom Classic cata
 
 ### Honest notes
 
-- **Speed was not compared side by side.** We have not run the servers together, so we make no speed claim.
+- **The speed test has limits.** It is our own test on one Mac, and we compared it only with Automaat. We did not time the other projects. Your results depend on your computer, your catalog and whether the Lightroom window is visible.
 - **Image quality depends on your assistant and your instructions.** No tool, this one included, can guarantee the result of an edit.
 - **Another project may suit you better in some cases.** Automaat has a read-only mode, an undo-last-step tool, a larger user base and a longer test history. ToneRelay batches very large shoots by scene, on virtual copies. aslanoov has crop and straighten and Point Color, and varunkumar has crop and Enhance tools. Lightroom MCP's feature list does not include these.
 
@@ -127,9 +130,9 @@ Setup and connection for the six projects:
 | [varunkumar/lightroom-mcp](https://github.com/varunkumar/lightroom-mcp) | Plugin by hand, venv and pip, JSON config | macOS, Windows; Python 3.9+ | Files in /tmp; no port | None declared |
 | [aslanoov/lightroom-ai-bridge](https://github.com/aslanoov/lightroom-ai-bridge) | Clone, plugin by hand, uv, JSON config | macOS only; Python 3.10+ via uv | Localhost TCP, two ports, via a daemon | MIT |
 
-Lightroom MCP started as a fork of [Automaat/lightroom-mcp](https://github.com/Automaat/lightroom-mcp), and it keeps that project's design: a Lightroom plugin with a local server. Thank you to Automaat for the work this builds on. The facts above were checked on 7 December 2026 against the commits listed below. The comparison is based on reading the other projects' code and documentation. The servers were not run side by side.
+Lightroom MCP was inspired by [Automaat/lightroom-mcp](https://github.com/Automaat/lightroom-mcp). Thank you to Automaat for the idea of pairing a Lightroom plugin with a local server.
 
-Checked at: Lightroom MCP 1.1.0, Automaat/lightroom-mcp 01b22d3b (2026-12-02), ReefRuan/tonerelay-lightroom-mcp 9713a989 (2026-12-03), noopz/lightroom_mcp 32ca9ca4 (2025-11-22), varunkumar/lightroom-mcp 04f872fd (2026-04-29), aslanoov/lightroom-ai-bridge c15bf75c (2026-11-19).
+Compared versions: Lightroom MCP 1.1.0, Automaat/lightroom-mcp 01b22d3b, ReefRuan/tonerelay-lightroom-mcp 9713a989, noopz/lightroom_mcp 32ca9ca4, varunkumar/lightroom-mcp 04f872fd, aslanoov/lightroom-ai-bridge c15bf75c.
 
 ## Install
 

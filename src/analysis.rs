@@ -218,7 +218,7 @@ pub(crate) fn measure(pixels: &RgbImage) -> Metrics {
 
 /// Box-average downsample: every source pixel adds to the one output pixel it
 /// falls in. One integer pass, several times faster than a filtered resize.
-pub(crate) fn shrink(src: &RgbImage, w: u32, h: u32) -> RgbImage {
+fn shrink(src: &RgbImage, w: u32, h: u32) -> RgbImage {
     let (sw, sh) = src.dimensions();
     let (w, h) = (w as usize, h as usize);
     let cols = (0..sw as usize)

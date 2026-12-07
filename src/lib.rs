@@ -12,7 +12,6 @@ pub mod decisions;
 pub mod imports;
 pub mod jobs;
 pub mod lifecycle;
-pub mod matching;
 pub mod mcp;
 pub mod preview_cache;
 pub mod rpc;
