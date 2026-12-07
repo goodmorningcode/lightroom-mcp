@@ -4636,7 +4636,7 @@
   },
   {
     "name": "create_mask",
-    "description": "Create an AI mask (subject, sky, background; people = all people, LrC 12+), a luminance/color/depth range mask (starts at Lightroom defaults; depth needs depth data), or a radial/linear mask (needs geometry; neutral until set_mask_settings). With mask_id and operation, add/subtract/intersect a non-geometric part. Selects the photo and opens Develop.",
+    "description": "Create an AI mask (subject, sky, background; people = all people, LrC 12+, fails if none are found) or a radial/linear mask (needs geometry; neutral until set_mask_settings). With mask_id and operation, add/subtract/intersect an AI part. Selects the photo and opens Develop.",
     "backend": "lightroom",
     "write": true,
     "inputSchema": {
@@ -4655,9 +4655,6 @@
             "sky",
             "background",
             "people",
-            "luminance_range",
-            "color_range",
-            "depth_range",
             "radial",
             "linear"
           ]
@@ -4805,9 +4802,6 @@
             "sky",
             "background",
             "people",
-            "luminance_range",
-            "color_range",
-            "depth_range",
             "radial",
             "linear"
           ]
@@ -4948,10 +4942,7 @@
                 "subject",
                 "sky",
                 "background",
-                "people",
-                "luminance_range",
-                "color_range",
-                "depth_range"
+                "people"
               ]
             }
           }

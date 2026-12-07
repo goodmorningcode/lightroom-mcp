@@ -191,13 +191,16 @@ impl Bridge {
                 );
                 // Keep receipts: disconnects and process restarts must not cause blind replay.
                 if v["ok"] != true {
-                    bail!(
-                        "{}: {} (operation_id={id})",
-                        v["error"]["code"].as_str().unwrap_or("LIGHTROOM_ERROR"),
-                        v["error"]["message"]
-                            .as_str()
-                            .unwrap_or("Unknown Lightroom error")
-                    );
+                    let code = v["error"]["code"].as_str().unwrap_or("LIGHTROOM_ERROR");
+                    let text = v["error"]["message"]
+                        .as_str()
+                        .unwrap_or("Unknown Lightroom error");
+                    // The plugin's text already starts with its code.
+                    let text = text
+                        .strip_prefix(code)
+                        .and_then(|t| t.strip_prefix(": "))
+                        .unwrap_or(text);
+                    bail!("{code}: {text} (operation_id={id})");
                 }
                 let result = v["result"].take();
                 if matches!(action, "get_photo_preview" | "_comparison_preview") {

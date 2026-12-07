@@ -53,6 +53,7 @@ const OPAQUE: &[&str] = &[
     "effects",
     "lightroom_version",
     "exif_raw",
+    "lens_blur",
 ];
 /// Tool results omit nulls, empty lists and false defaults.
 pub fn prune(value: &mut serde_json::Value) {

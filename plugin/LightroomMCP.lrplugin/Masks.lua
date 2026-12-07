@@ -82,10 +82,13 @@ function M.geometry(a,ctx)
 end
 -- Documented LrDevelopController component operations (Lightroom Classic 13+).
 local COMBINE={add='addToCurrentMask',subtract='subtractFromCurrentMask',intersect='intersectWithCurrentMask'}
--- createNewMask(maskType, maskSubtype): documented types aiSelection and rangeMask;
--- third value: minimum Lightroom Classic major version (people SDK 12, others SDK 11).
-local KIND={subject={'aiSelection','subject',11},sky={'aiSelection','sky',11},background={'aiSelection','background',11},
-    people={'aiSelection','people',12},luminance_range={'rangeMask','luminance',11},color_range={'rangeMask','color',11},depth_range={'rangeMask','depth',11}}
+-- createNewMask(maskType, maskSubtype) with documented aiSelection subtypes; third
+-- value: minimum Lightroom Classic major version (people SDK 12, others SDK 11).
+-- Range masks are left out: Lightroom waits for a click on the photo.
+local KIND={subject={'aiSelection','subject',11},sky={'aiSelection','sky',11},background={'aiSelection','background',11},people={'aiSelection','people',12}}
+local function missing(a,generic)
+    return a.mask_type=='people' and 'Lightroom found no people in this photo or is still computing.' or generic
+end
 local function kind(a)
     local k=KIND[a.mask_type]
     U.check(U.atLeast(k[3],0),'UNSUPPORTED_FEATURE',a.mask_type..' masks need Lightroom Classic '..k[3]..' or later')
@@ -115,7 +118,7 @@ local function combine(s,a,ctx,k)
         Tasks.sleep(.1)
     end
     local stored=s.photo:getDevelopSettings().MaskGroupBasedCorrections
-    U.fail('MASK_CREATION_UNCONFIRMED','Lightroom did not add a component in time. It may still finish; inspect list_masks before retrying (masks before '..count..', after '..n..', catalog '..(type(stored)=='table' and #stored or 0)..')')
+    U.fail('MASK_CREATION_UNCONFIRMED',missing(a,'Lightroom did not add a component in time.')..' It may still finish; inspect list_masks before retrying (masks before '..count..', after '..n..', catalog '..(type(stored)=='table' and #stored or 0)..')')
 end
 function M.create(a,ctx)
     local geometric=a.mask_type=='radial' or a.mask_type=='linear'
@@ -138,7 +141,7 @@ function M.create(a,ctx)
         U.check(#added<=1,'MASK_CREATION_UNCONFIRMED','Multiple masks appeared; inspect list_masks before retrying')
         Tasks.sleep(.1)
     end
-    U.fail('MASK_CREATION_UNCONFIRMED','Lightroom did not produce a mask in time (a depth range needs a photo with depth data). It may still finish; inspect list_masks before retrying')
+    U.fail('MASK_CREATION_UNCONFIRMED',missing(a,'AI detection did not produce a mask in time.')..' It may still finish; inspect list_masks before retrying')
 end
 function M.delete(a,ctx)
     local s=open(a,ctx);select(s,a.mask_id);s.snapshot();guardMask(s,a.mask_id);s.call('deleteMask',a.mask_id)
