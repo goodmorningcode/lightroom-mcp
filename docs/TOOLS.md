@@ -1,6 +1,6 @@
 # Tools
 
-Lightroom MCP gives your assistant 64 tools. You do not call them yourself; you ask in plain language and the assistant picks. This page lists what is available.
+Lightroom MCP gives your assistant 65 tools. You do not call them yourself; you ask in plain language and the assistant picks. This page lists what is available.
 
 ## Find and look
 
@@ -22,6 +22,7 @@ Lightroom MCP gives your assistant 64 tools. You do not call them yourself; you 
 | `set_develop_settings` | Change Develop sliders on one photo or many, including Color Grading, B&W mix, Calibration and lens corrections, then check each result. One group of photos can get the same settings with per-photo exposure offsets, and `relative` adds to the current values. |
 | `apply_look` | Apply one of ten built-in looks (curves, colour, grain) at a chosen strength, leaving exposure, white balance and basic tone as they are. |
 | `apply_auto_adjustments` | Apply Lightroom's Auto tone and/or Auto white balance to photos without changing your selection. |
+| `match_reference` | Bring up to 20 photos toward the look of 1 to 5 reference photos. The references can be catalog photos or JPEG files in an allowed folder. It measures on your computer. Brightness and contrast come from the tones both photos share, color group by color group; cast and saturation are compared only for the color groups both show. It changes only exposure, contrast, temperature, tint, and vibrance or saturation, within fixed limits per match (exposure ±1 stop, contrast ±30, temperature ±15%, tint ±15, vibrance or saturation ±25), and reports when a limit was reached. It re-measures up to three times and undoes a step that did not help (`no_gain`). It reports what changed and how much the photos have in common; when they share too little, it changes nothing. `suggest_only` proposes settings without changing anything. `strength` sets how far to go. |
 | `set_lens_blur` | Read or set Lens Blur (amount, focal range, bokeh shape, cat eye and highlights boost), or turn it off. Needs Lightroom Classic 13.3 or newer. |
 | `apply_denoise` | Apply AI Denoise, or change its amount. One photo per call. Needs Lightroom Classic 15 or newer. |
 | `copy_develop_settings` | Copy develop settings from one photo to others, all or chosen ones. |

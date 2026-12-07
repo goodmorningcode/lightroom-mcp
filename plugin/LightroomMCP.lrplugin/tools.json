@@ -6993,5 +6993,144 @@
       "readOnlyHint": true,
       "destructiveHint": false
     }
+  },
+  {
+    "name": "match_reference",
+    "description": "Match photos to reference photos or JPEGs (allowed roots), comparing colour classes both show; changes only Exposure, Contrast, Temperature/Tint and Vibrance/Saturation, capped, re-measuring up to 3 times. Best for similar scenes; review.",
+    "backend": "companion",
+    "write": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string"
+        },
+        "photo_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20
+        },
+        "reference_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 5
+        },
+        "reference_files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 5
+        },
+        "strength": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "suggest_only": {
+          "type": "boolean"
+        },
+        "snapshot": {
+          "type": "boolean"
+        },
+        "expected_settings": {
+          "type": "object"
+        },
+        "detail": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_ids"
+      ],
+      "additionalProperties": false
+    },
+    "validation": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "photo_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "minItems": 1,
+          "maxItems": 20,
+          "uniqueItems": true
+        },
+        "reference_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "minItems": 1,
+          "maxItems": 5,
+          "uniqueItems": true
+        },
+        "reference_files": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "minItems": 1,
+          "maxItems": 5,
+          "uniqueItems": true
+        },
+        "strength": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "suggest_only": {
+          "type": "boolean"
+        },
+        "snapshot": {
+          "type": "boolean"
+        },
+        "expected_settings": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "detail": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "catalog_id",
+        "photo_ids"
+      ],
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "reference_ids"
+          ]
+        },
+        {
+          "required": [
+            "reference_files"
+          ]
+        }
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true
+    }
   }
 ]

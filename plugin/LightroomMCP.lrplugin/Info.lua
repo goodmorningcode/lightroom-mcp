@@ -9,5 +9,5 @@ return {
     LrLibraryMenuItems={{title='Lightroom MCP connection status...',file='ConnectionStatus.lua'}},
     LrShutdownPlugin='Shutdown.lua',
     LrPluginInfoProvider='PluginInfoProvider.lua',
-    VERSION={major=1,minor=1,revision=0,build=1},
+    VERSION={major=1,minor=2,revision=0,build=1},
 }

@@ -98,7 +98,7 @@ def smoke(binary: Path) -> None:
                     send({'jsonrpc':'2.0','method':'notifications/initialized'})
                     send({'jsonrpc':'2.0','id':2,'method':'tools/list','params':{}})
                     tools = response(2)['tools']
-                    assert len(tools) == 64
+                    assert len(tools) == 65
                     assert not {'get_account', 'list_destinations', 'prepare_upload'} & {t['name'] for t in tools}
                     assert any(t['name'] == 'resolve_photo' for t in tools)
                     send({'jsonrpc':'2.0','id':3,'method':'tools/call','params':{'name':'list_jobs','arguments':{}}})

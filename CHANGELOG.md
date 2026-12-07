@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0 (December 2026)
+
+- Reference matching with `match_reference`: name one to five reference photos (photos in the catalog, or JPEG files in a folder you have allowed) and up to 20 photos to bring toward their look. Everything is measured on your computer from Lightroom's previews; nothing is uploaded. Brightness and contrast come from the brightness profile of each photo, compared color group by color group and counting only the tones both photos share, so a sky that fills more of one frame is not read as a different look. Color cast and saturation are compared only for the color groups both photos show. It changes only Exposure, Contrast, Temperature, Tint, and Vibrance or Saturation, within fixed limits per match (exposure ±1 stop, contrast ±30, temperature ±15%, tint ±15, vibrance or saturation ±25), and reports when a limit was reached. The limits stay anchored to the photo's values before the first match, so running it again cannot push further.
+- It re-measures after each change, for up to three rounds, and keeps a step only if it measured clearly closer than the preview noise. A step that did not help is undone and reported as `no_gain`. It reports what it changed, the difference left and how much the photos have in common; when the photos share too little, it changes nothing. `suggest_only` proposes settings without changing anything, and `strength` sets how far to go. Honest limits: it works best on similar scenes, a real contrast difference between differently framed photos is mostly left alone, a photo that lacks the reference's main tone (such as a crop without the sky) gets no brightness change, and differences of more than 2 stops are not searched. Always look at the result.
+- There are now 65 tools (was 64).
+
 ## 1.1.0 (December 2026)
 
 - Lens Blur with `set_lens_blur`: read or set the amount, focal range, bokeh shape (Circle, SoapBubble, Blade, Ring or Anamorphic), cat eye and highlights boost, or turn it off. Needs Lightroom Classic 13.3 or newer.
