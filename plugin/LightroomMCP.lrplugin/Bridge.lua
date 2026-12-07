@@ -125,9 +125,11 @@ function B.tick()
                 end)
                 if not valid or Locks.available(active,resources) then
                     local claim=Path.child(B.dir('running'),id..'.json')
-                    local moved,message=File.move(path,claim);U.check(moved,'CLAIM_FAILED',message or 'Could not claim request')
+                    local moved,message=File.move(path,claim)
                     queued[path]=nil
-                    if not valid then finish(id,claim,err,false);completed=true
+                    -- The companion withdraws requests left unclaimed; a vanished file never ran.
+                    if not moved then U.check(not File.exists(path),'CLAIM_FAILED',message or 'Could not claim request')
+                    elseif not valid then finish(id,claim,err,false);completed=true
                     else
                         active[id]={resources=resources,phase='starting',action=request.action,started_at=os.time()}
                         Tasks.startAsyncTask(function()
@@ -185,6 +187,13 @@ function B.tick()
     if orphan then return 'blocked_by_claim' end
     return completed and 'completed' or 'idle'
 end
+B.BEAT=5
+function B.beat()
+    local f=io.open(Path.child(B.root,'lightroom.json'),'wb')
+    if f then f:write(J.encode({version=U.VERSION,at=os.time()}));f:close() end
+end
+-- Without a heartbeat the companion reports "not connected" at once instead of waiting.
+function B.unbeat()pcall(function()os.remove(Path.child(B.root,'lightroom.json'))end)end
 function B.start()
     if _G.LightroomMCPWorker and _G.LightroomMCPWorker.running then return end
     local state={running=true,instance=UUID.generateUUID(),status='starting'};_G.LightroomMCPWorker=state
@@ -197,7 +206,10 @@ function B.start()
             -- request activity, poll every 5 ms for one second so follow-up calls of a
             -- conversation turn are not each charged a full idle interval.
             local idle=math.max(.05,math.min(1,(tonumber(config.poll_ms) or 50)/1000))
+            local beat=0
             while state.running do
+                -- Sign of life for the companion: it withdraws requests only while this is stale.
+                if os.time()-beat>=B.BEAT then beat=os.time();Tasks.pcall(B.beat) end
                 local success,result=Tasks.pcall(B.tick)
                 state.status=success and result or 'error'
                 if success then state.error=nil else state.error=tostring(result) end
@@ -208,9 +220,10 @@ function B.start()
         end)
         if not ok then state.status='error';state.error=tostring(err) end
         state.running=false
+        if _G.LightroomMCPWorker==state then B.unbeat() end
     end)
 end
-function B.stop()if _G.LightroomMCPWorker then _G.LightroomMCPWorker.running=false end end
+function B.stop()if _G.LightroomMCPWorker then _G.LightroomMCPWorker.running=false end;B.unbeat()end
 function B.native(method,params,timeout)
     timeout=timeout or 240
     local id=UUID.generateUUID();local target=Path.child(B.dir('native-results'),id..'.json')

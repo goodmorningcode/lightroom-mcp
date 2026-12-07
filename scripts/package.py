@@ -3,7 +3,9 @@
 
 Writes into --output: lightroom-mcp-<ver>-macos.zip, lightroom-mcp-<ver>-windows-x64.zip,
 lightroom-mcp-<ver>.mcpb, arc-photo-lightroom-mcp-<ver>.tgz (needs both binaries unless
---allow-partial-npm) and SHA256SUMS. Output is deterministic for identical inputs.
+--allow-partial-npm) and SHA256SUMS. The ZIP files and the .mcpb are also written without the
+version (lightroom-mcp-macos.zip, ...) as byte-identical copies, for the README's links to the
+latest release. Output is deterministic for identical inputs.
 """
 from __future__ import annotations
 
@@ -23,6 +25,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 REPO_URL = 'https://github.com/goodmorningcode/lightroom-mcp'
 NPM_NAME = '@arc-photo/lightroom-mcp'
+LATEST_SUFFIXES = ('-macos.zip', '-windows-x64.zip', '.mcpb')
 ZIP_TIME = (1980, 1, 1, 0, 0, 0)
 TAR_TIME = 315532800  # 1980-01-01, matching the ZIP timestamp.
 
@@ -68,6 +71,15 @@ def write_tgz(path: Path, members: dict[str, tuple[bytes, int]]) -> None:
             archive.addfile(info, io.BytesIO(data))
     with open(path, 'wb') as raw, gzip.GzipFile(filename='', mode='wb', fileobj=raw, mtime=0) as out:
         out.write(buffer.getvalue())
+
+
+def latest_name(name: str, version: str) -> str | None:
+    """The version-less twin of a versioned release file, or None if it has none."""
+    prefix = f'lightroom-mcp-{version}'
+    for suffix in LATEST_SUFFIXES:
+        if name == prefix + suffix:
+            return 'lightroom-mcp' + suffix
+    return None
 
 
 def check_binary(binary: Path, version: str, windows: bool) -> bytes:
@@ -133,6 +145,10 @@ def main(argv: list[str] | None = None) -> None:
     def emit(name: str, writer, members) -> None:
         writer(out / name, members)
         written.append(out / name)
+        latest = latest_name(name, version)
+        if latest:
+            (out / latest).write_bytes((out / name).read_bytes())
+            written.append(out / latest)
 
     if mac is not None:
         readme = README.format(version=version, platform='macOS', installer='Install.command', repo=REPO_URL)

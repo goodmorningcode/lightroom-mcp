@@ -6,9 +6,19 @@ Runs on your computer. No account, no upload, no open network port.
 
 ## Quick start
 
-1. Add the server to your assistant with one command. For Claude Code, run `claude mcp add --scope user lightroom-mcp -- npx -y @arc-photo/lightroom-mcp@latest`. Other apps are listed under [Install](#install).
+1. Add Lightroom MCP to your assistant. Choose one option:
+
+   - **Easiest (Claude Desktop):** [Download lightroom-mcp.mcpb](https://github.com/goodmorningcode/lightroom-mcp/releases/latest/download/lightroom-mcp.mcpb), open the file and choose **Install**.
+   - **Claude Code, Codex and other assistants:** run this command in a terminal. It is the Claude Code command. Other apps are covered under [Install](#install).
+
+     ```sh
+     claude mcp add --scope user lightroom-mcp -- npx -y @arc-photo/lightroom-mcp@latest
+     ```
+
 2. Quit and reopen Lightroom Classic once. Lightroom Classic must be open with a catalog loaded before you start your first chat.
-3. Ask: **"Show my selected Lightroom photos."**
+3. Select some photos in Lightroom. Start a new chat and ask: **"Show my selected Lightroom photos."**
+
+That is all. Everything already in your Lightroom catalog works right away. There are no settings to edit and no folders to configure to get started. The assistant works with the photos you select or name in Lightroom.
 
 ## Requirements
 
@@ -21,7 +31,7 @@ Runs on your computer. No account, no upload, no open network port.
 
 ### Claude Desktop
 
-Easiest: download the `.mcpb` file from the [latest release](https://github.com/goodmorningcode/lightroom-mcp/releases/latest), open it, and choose **Install**.
+**Easiest:** [Download lightroom-mcp.mcpb](https://github.com/goodmorningcode/lightroom-mcp/releases/latest/download/lightroom-mcp.mcpb), open it, and choose **Install**.
 
 Or go to **Settings → Developer → Edit Config**, add the JSON from [Other MCP clients](#other-mcp-clients), and restart Claude Desktop.
 
@@ -76,7 +86,9 @@ On Windows, if the client cannot find `npx`, use `"command": "cmd"` with `"args"
 
 ### Without Node.js
 
-1. Download the ZIP for your system from the [releases page](https://github.com/goodmorningcode/lightroom-mcp/releases/latest) and unzip it.
+1. Download the ZIP for your system and unzip it:
+   - macOS: [lightroom-mcp-macos.zip](https://github.com/goodmorningcode/lightroom-mcp/releases/latest/download/lightroom-mcp-macos.zip)
+   - Windows: [lightroom-mcp-windows-x64.zip](https://github.com/goodmorningcode/lightroom-mcp/releases/latest/download/lightroom-mcp-windows-x64.zip)
 2. Double-click `Install.command` (macOS) or `Install.cmd` (Windows).
 3. It prints the path of the installed program. Use that path as the MCP command, with the single argument `stdio`.
 
@@ -84,17 +96,15 @@ The download is not code-signed yet, so macOS may block `Install.command`, and W
 
 ## After installing
 
-1. Quit and reopen Lightroom Classic once after the first connection. Lightroom Classic must also be open with a catalog loaded when you start the first chat.
-2. If the plugin is not active, enable **Lightroom MCP** in **File → Plug-in Manager**. Keep Lightroom Classic open while you work.
-3. Start a new chat and ask: **"Show my selected Lightroom photos."**
+If the plugin is not active, enable **Lightroom MCP** in **File → Plug-in Manager**. Keep Lightroom Classic open while you work.
 
 **Tip:** Lightroom answers fastest while its window is visible. When it is hidden or minimized, macOS slows it down and each request takes noticeably longer.
 
-## Setup
+## Optional settings
 
-Everything works after install. These three things are worth knowing on day one.
+You can skip this section. The defaults work, and nothing here is needed to start.
 
-**1. Allow your photo folders.** Import and export only touch folders you list. Out of the box that is a single `exports` folder next to the settings file, so add your own. The settings file is created the first time the assistant connects, so it does not exist before that.
+**1. Exporting to, or importing from, your own folders (only if you need it).** Photos already in the Lightroom catalog need nothing. This applies only to files on disk: exports saved to a folder, and new photos imported from a folder. Out of the box, one `exports` folder next to the settings file is allowed. If the assistant is asked to use a folder that is not on the list, it refuses and tells you to add that folder to `config.json`. It cannot add folders itself. This is deliberate: only the person at the computer decides which folders on disk the assistant may read and write. The settings file is created the first time the assistant connects, so it does not exist before that.
 
 | | Settings file |
 | --- | --- |
@@ -116,7 +126,7 @@ On Windows write paths as `"C:\\Users\\you\\Pictures\\Exports"`. Then apply the 
 npx -y @arc-photo/lightroom-mcp@latest restart
 ```
 
-**2. Choose how careful edits should be.** In Lightroom, open **File → Plug-in Manager → Lightroom MCP**. Three options, all off by default:
+**2. Choose how careful edits should be (optional).** In Lightroom, open **File → Plug-in Manager → Lightroom MCP**. All three are off by default, and the defaults are fine.
 
 - **Create recovery snapshots before edits**: a Lightroom snapshot before each change. Go back any time from Lightroom's Snapshots panel, or ask the assistant to list and restore a snapshot.
 - **Automatically check for conflicting edits**: notices if you changed a photo by hand while the assistant was working on it.
@@ -162,6 +172,8 @@ What you get on top of that:
 
 ## What you can ask
 
+- "Rate these photos using my rating.md, then color grade everything with 3 stars or more."
+- "Use these reference photos (pasted or linked) to color grade the wedding. The photos are selected in Lightroom."
 - "Edit these naturally and keep the evening atmosphere."
 - "Give these a warm film look with restrained grain."
 - "Keep this color grade and soften the texture slightly."

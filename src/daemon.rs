@@ -218,7 +218,7 @@ impl App {
             }
             "receipt" => self.jobs.bridge.operation(text(&p, "operation_id")?),
             "doctor" => Ok(
-                json!({"version":env!("CARGO_PKG_VERSION"),"pid":std::process::id(),"state_directory":self.jobs.paths.root,"allowed_roots":self.jobs.config.allowed_roots,"pending_operations":count(&self.jobs.paths,"requests"),"running_operations":count(&self.jobs.paths,"running"),"plugin_version":self.jobs.bridge.plugin_version(),"plugin_update_required":self.jobs.bridge.version_problem(),"transport":"private-file-mailbox"}),
+                json!({"version":env!("CARGO_PKG_VERSION"),"pid":std::process::id(),"state_directory":self.jobs.paths.root,"allowed_roots":self.jobs.config.allowed_roots,"pending_operations":count(&self.jobs.paths,"requests"),"running_operations":count(&self.jobs.paths,"running"),"lightroom":if self.jobs.bridge.connected() {"connected"} else {"not connected"},"lightroom_seen_seconds_ago":self.jobs.bridge.last_seen().map(|d| d.as_secs()),"plugin_version":self.jobs.bridge.plugin_version(),"plugin_update_required":self.jobs.bridge.version_problem(),"transport":"private-file-mailbox"}),
             ),
             _ => bail!("UNKNOWN_METHOD"),
         }
@@ -530,10 +530,7 @@ fn finish_metadata_export(
 #[cfg(unix)]
 async fn serve(paths: &Paths, app: App) -> Result<()> {
     let socket = paths.socket();
-    ensure!(
-        socket.as_os_str().len() < 100,
-        "State path is too long for a Unix socket"
-    );
+    paths.check_socket()?;
     if socket.exists() {
         std::fs::remove_file(&socket)?;
     }
@@ -755,6 +752,12 @@ mod tests {
         .unwrap();
         assert_eq!(receipt["response"]["ok"], true);
         assert!(receipt["response"]["result"]["allowed_roots"].is_array());
+        assert_eq!(receipt["response"]["result"]["lightroom"], "not connected");
+        assert!(receipt["response"]["result"]["lightroom_seen_seconds_ago"].is_null());
+        std::fs::write(paths.root.join("lightroom.json"), "{}").unwrap();
+        let doctor = app.dispatch("doctor", json!({})).await.unwrap();
+        assert_eq!(doctor["lightroom"], "connected");
+        assert_eq!(doctor["lightroom_seen_seconds_ago"], 0);
     }
 
     #[test]

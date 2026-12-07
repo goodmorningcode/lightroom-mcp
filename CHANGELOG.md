@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.1 (December 2026)
+
+- When Lightroom Classic is closed or the plugin is not loaded, a request now fails after about 5 seconds (or 10 times `poll_ms`, if that is longer) with `LIGHTROOM_NOT_CONNECTED`, instead of waiting about 90 seconds for an unclear `OUTCOME_UNKNOWN` error. The request is withdrawn, so it does not run later; if Lightroom shows signs of life but is busy, the request keeps waiting as before.
+- `doctor` now reports whether Lightroom is connected, with a `lightroom` field (`connected` or `not connected`) and `lightroom_seen_seconds_ago` (null if Lightroom was never seen).
+- The plugin writes `lightroom.json` in the settings folder every 5 seconds while Lightroom is running, so the helper knows Lightroom is there. Because the plugin changed, quit and reopen Lightroom Classic once after updating; until then the assistant shows "Lightroom MCP was updated. Quit and reopen Lightroom Classic to finish the update."
+- Windows: a request now fails within 2 to 3 seconds when the background helper stops while it waits, instead of possibly waiting up to 30 minutes.
+- macOS: if the settings folder path is too long for a local socket, the error now says "State path is too long for a Unix socket", instead of only pointing to a log file.
+- Each release also carries download files without a version in the name (`lightroom-mcp.mcpb`, `lightroom-mcp-macos.zip`, `lightroom-mcp-windows-x64.zip`), so the README can link straight to the latest download.
+- The plugin's screen in Lightroom (File → Plug-in Manager → Lightroom MCP) shows new example requests, and its lower section is now titled "Advanced (optional)", with a note that the defaults are fine.
+- The README's start is simpler, and the folder list (`allowed_roots`) is described as optional.
+
 ## 1.0.0 (December 2026)
 
 First public release.

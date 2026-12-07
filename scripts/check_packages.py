@@ -17,7 +17,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
-from package import cargo_version, NPM_NAME  # noqa: E402
+from package import cargo_version, latest_name, NPM_NAME  # noqa: E402
 
 COMMON = {'LICENSE', 'THIRD_PARTY_NOTICES.md'}
 
@@ -67,6 +67,14 @@ def main() -> None:
     if unknown or mcpb not in sums:
         fail(f'unexpected or missing files: {sorted(unknown)} (mcpb present: {mcpb in sums})')
     mac, win = mac_zip in sums, win_zip in sums
+    for name in (mac_zip, win_zip, mcpb):
+        latest = latest_name(name, version)
+        if name in sums and (latest not in sums or sums[latest] != sums[name]):
+            fail(f'{latest} is missing or differs from {name}')
+    stray = {latest_name(n, version) for n in (mac_zip, win_zip, mcpb) if n not in sums} & set(sums)
+    if stray:
+        fail(f'version-less files without their versioned twin: {sorted(stray)}')
+    print('ok  version-less copies match their versioned files')
 
     if mac:
         expect(mac_zip, set(zipfile.ZipFile(dist / mac_zip).namelist()),

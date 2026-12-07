@@ -9,6 +9,7 @@ This page covers file locations, settings, updates, uninstalling and fixes. To i
 | Settings and state folder | `~/.config/lightroom-mcp/` | `%APPDATA%\LightroomMCP\` |
 | Settings file | `config.json` in that folder | same |
 | Log | `daemon.log` in that folder | same |
+| Lightroom status file | `lightroom.json` in that folder, rewritten every 5 seconds while Lightroom runs. Safe to delete. | same |
 | Default export folder | `exports` in that folder | same |
 | Lightroom plugin | `~/Library/Application Support/Adobe/Lightroom/Modules/LightroomMCP.lrplugin` | `%APPDATA%\Adobe\Lightroom\Modules\LightroomMCP.lrplugin` |
 | Program, when installed from the ZIP | `~/Library/Application Support/LightroomMCP/bin/lightroom-mcp` | `%LOCALAPPDATA%\LightroomMCP\bin\lightroom-mcp.exe` |
@@ -27,7 +28,7 @@ If you installed from the ZIP, use the program's full path instead of the `npx` 
 
 | Command | What it does |
 | --- | --- |
-| `doctor` | Shows whether the background helper and Lightroom are connected, the version, and the allowed folders. |
+| `doctor` | Shows whether the background helper and Lightroom are connected, the version, and the allowed folders. Its output includes `lightroom` (`connected` or `not connected`) and `lightroom_seen_seconds_ago` (seconds since Lightroom was last seen, or null if never). |
 | `restart` | Restarts the background helper. Needed after editing `config.json`. |
 | `stop` | Stops the background helper. It starts again the next time your assistant connects. |
 | `jobs` | Lists recent exports and their state. |
@@ -38,7 +39,7 @@ If you installed from the ZIP, use the program's full path instead of the `npx` 
 ## Settings
 
 - **`allowed_roots`**: the folders that import and export may use. Absolute paths only. Run `restart` after changing it. Example: `["/Users/you/Pictures/Exports"]` on macOS, or `["C:\\Users\\you\\Pictures\\Exports"]` on Windows (backslashes doubled in JSON).
-- **`poll_ms`**: how often the plugin checks for new requests while idle, in milliseconds. Allowed range 50 to 1000, default 50. After any request it checks every 5 ms for one second. Read when the plugin starts, so restart Lightroom after changing it.
+- **`poll_ms`**: how often the plugin checks for new requests while idle, in milliseconds. Allowed range 50 to 1000, default 50. After any request it checks every 5 ms for one second. The wait before a request fails with `LIGHTROOM_NOT_CONNECTED` is 5 seconds, or 10 times `poll_ms` if that is longer. Read when the plugin starts, so restart Lightroom after changing it.
 
 The three editing options (recovery snapshots, conflict checks, final visual review) are not in this file. Set them in Lightroom under **File → Plug-in Manager → Lightroom MCP**. They take effect immediately.
 
@@ -78,7 +79,7 @@ Nothing else is installed. There is no system service, no login item, and no cha
 
 | Symptom | What to do |
 | --- | --- |
-| The assistant cannot reach Lightroom. | Lightroom Classic must be open with a catalog loaded. Check that **File → Plug-in Manager** shows Lightroom MCP as enabled and running. Run `doctor`. |
+| The assistant cannot reach Lightroom. | Lightroom Classic must be open with a catalog loaded. The request fails with `LIGHTROOM_NOT_CONNECTED` and one of two messages: "Lightroom Classic is not connected. Open Lightroom Classic with a catalog; after installing, quit and reopen it once so the plugin loads." or "Lightroom Classic is not answering. Make sure it is open and not showing a dialog, then try again." The request did not run, so you can repeat it once Lightroom is open. After installing or updating, quit and reopen Lightroom Classic once. Check that **File → Plug-in Manager** shows Lightroom MCP as enabled and running. Run `doctor`. |
 | Lightroom MCP is not listed in Plug-in Manager. | Start a chat that uses the server once. That installs the plugin. Then quit and reopen Lightroom. Still missing: in Plug-in Manager, choose **Add** and select the plugin folder from the table above. |
 | "Lightroom MCP was updated. Quit and reopen Lightroom Classic…" | Quit and reopen Lightroom once. |
 | "Path is outside allowed_roots" | Add the folder to `allowed_roots` in `config.json`, then run `restart`. |

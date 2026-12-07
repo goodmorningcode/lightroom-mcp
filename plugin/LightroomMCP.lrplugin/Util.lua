@@ -1,7 +1,7 @@
 local J=require 'JSON'
 local U={}
 -- The plug-in release. Keep equal to VERSION in Info.lua (checked by the Rust tests).
-U.VERSION='1.0.0'
+U.VERSION='1.0.1'
 function U.fail(code,message) error(code..': '..message,0) end
 function U.check(ok,code,message) if not ok then U.fail(code,message) end end
 function U.clone(v,depth)

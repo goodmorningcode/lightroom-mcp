@@ -45,6 +45,16 @@ impl Paths {
     pub fn socket(&self) -> PathBuf {
         self.root.join("daemon.sock")
     }
+    /// Unix socket paths are limited (104 bytes on macOS); checked before spawning too.
+    pub fn check_socket(&self) -> Result<()> {
+        #[cfg(unix)]
+        ensure!(
+            self.socket().as_os_str().len() < 100,
+            "State path is too long for a Unix socket: {}",
+            self.root.display()
+        );
+        Ok(())
+    }
     pub fn load(&self) -> Result<Config> {
         check_private(&self.root, true)?;
         let path = self.root.join("config.json");

@@ -58,7 +58,10 @@ def test_member_lists(tmp_path):
     dist = build(tmp_path)
     assert sorted(p.name for p in dist.iterdir()) == sorted([
         f'lightroom-mcp-{VERSION}-macos.zip', f'lightroom-mcp-{VERSION}-windows-x64.zip',
-        f'lightroom-mcp-{VERSION}.mcpb', f'arc-photo-lightroom-mcp-{VERSION}.tgz', 'SHA256SUMS'])
+        f'lightroom-mcp-{VERSION}.mcpb', f'arc-photo-lightroom-mcp-{VERSION}.tgz', 'SHA256SUMS',
+        'lightroom-mcp-macos.zip', 'lightroom-mcp-windows-x64.zip', 'lightroom-mcp.mcpb'])
+    for suffix in ('-macos.zip', '-windows-x64.zip', '.mcpb'):
+        assert (dist / f'lightroom-mcp{suffix}').read_bytes() == (dist / f'lightroom-mcp-{VERSION}{suffix}').read_bytes()
     assert names(dist / f'lightroom-mcp-{VERSION}-macos.zip') == COMMON | {'lightroom-mcp', 'Install.command', 'README.txt'}
     assert names(dist / f'lightroom-mcp-{VERSION}-windows-x64.zip') == COMMON | {'lightroom-mcp.exe', 'Install.cmd', 'README.txt'}
     assert names(dist / f'lightroom-mcp-{VERSION}.mcpb') == COMMON | {
@@ -67,7 +70,7 @@ def test_member_lists(tmp_path):
         'package.json', 'cli.cjs', 'README.md', 'bin/darwin/lightroom-mcp', 'bin/win32-x64/lightroom-mcp.exe'}}
     with zipfile.ZipFile(dist / f'lightroom-mcp-{VERSION}-macos.zip') as archive:
         assert archive.getinfo('lightroom-mcp').external_attr >> 16 & 0o777 == 0o755
-    assert len((dist / 'SHA256SUMS').read_text().splitlines()) == 4
+    assert len((dist / 'SHA256SUMS').read_text().splitlines()) == 7
 
 
 def test_deterministic(tmp_path):
@@ -85,6 +88,7 @@ def test_version_mismatch_rejected(tmp_path):
 def test_npm_requires_both_binaries(tmp_path):
     dist = build(tmp_path, win=False)
     assert not list(dist.glob('*.tgz'))
+    assert not (dist / 'lightroom-mcp-windows-x64.zip').exists() and (dist / 'lightroom-mcp-macos.zip').exists()
     assert names(dist / f'lightroom-mcp-{VERSION}.mcpb') == COMMON | {'manifest.json', 'server/lightroom-mcp'}
     partial = build(tmp_path, '--allow-partial-npm', mac=False, out='partial')
     assert 'package/bin/win32-x64/lightroom-mcp.exe' in names(partial / f'arc-photo-lightroom-mcp-{VERSION}.tgz')

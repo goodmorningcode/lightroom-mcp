@@ -19,6 +19,10 @@ pub struct Bridge {
     verify_plugin: bool,
     /// The plug-in version Lightroom last reported through `lightroom_status`.
     plugin_version: Arc<std::sync::Mutex<Option<String>>>,
+    /// An unclaimed request is withdrawn after this long unless Lightroom shows signs of life.
+    claim_limit: Duration,
+    /// When Lightroom last answered a request of this companion.
+    answered: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
 }
 /// Lightroom keeps a loaded plug-in until it restarts, so after an update the
 /// companion may meet the previous plug-in. Relayed verbatim by the assistant.
@@ -27,6 +31,13 @@ pub const PLUGIN_UPDATE: &str =
 /// How long a call waits to learn the plug-in version before going ahead unverified
 /// (Lightroom may simply be closed; the call then queues as it always has).
 const PLUGIN_CHECK: u64 = 10;
+/// Error code for a request Lightroom never claimed; the companion withdrew it, so it never ran.
+pub const NOT_CONNECTED: &str = "LIGHTROOM_NOT_CONNECTED";
+const NEVER_SEEN: &str = "Lightroom Classic is not connected. Open Lightroom Classic with a catalog; after installing, quit and reopen it once so the plugin loads.";
+const NOT_ANSWERING: &str = "Lightroom Classic is not answering. Make sure it is open and not showing a dialog, then try again.";
+/// The plug-in rewrites `lightroom.json` every 5 s; six missed beats allow for a
+/// throttled background Lightroom before an unclaimed request is withdrawn.
+const ALIVE: Duration = Duration::from_secs(30);
 impl Bridge {
     pub fn new(paths: Paths, poll_ms: u64) -> Self {
         Self {
@@ -36,7 +47,28 @@ impl Bridge {
             poll: Duration::from_millis(poll_ms),
             verify_plugin: false,
             plugin_version: Arc::default(),
+            // An idle plug-in claims within one poll (at most 1 s, ~25x slower in the
+            // background); a live plug-in also keeps its heartbeat fresh, which defers this.
+            claim_limit: Duration::from_millis(poll_ms * 10).max(Duration::from_secs(5)),
+            answered: Arc::default(),
         }
+    }
+    #[cfg(test)]
+    fn with_claim_limit(mut self, limit: Duration) -> Self {
+        self.claim_limit = limit;
+        self
+    }
+    /// How long ago Lightroom last showed a sign of life (heartbeat or answer), if ever.
+    pub fn last_seen(&self) -> Option<Duration> {
+        let beat = std::fs::metadata(self.paths.root.join("lightroom.json"))
+            .and_then(|m| m.modified())
+            .ok()
+            .map(|t| t.elapsed().unwrap_or_default());
+        let answer = self.answered.lock().ok()?.map(|t| t.elapsed());
+        beat.into_iter().chain(answer).min()
+    }
+    pub fn connected(&self) -> bool {
+        self.last_seen().is_some_and(|age| age < ALIVE)
     }
     /// Refuse calls while Lightroom runs a plug-in from another release.
     pub fn verifying_plugin(mut self) -> Self {
@@ -67,11 +99,13 @@ impl Bridge {
             return Ok(());
         }
         let id = uuid::Uuid::new_v4().to_string();
-        if let Ok(status) = self
+        match self
             .exchange(&id, "lightroom_status", json!({}), PLUGIN_CHECK)
             .await
         {
-            self.observe(&status);
+            Ok(status) => self.observe(&status),
+            Err(e) if e.to_string().starts_with(NOT_CONNECTED) => return Err(e),
+            Err(_) => {}
         }
         if let Some(problem) = self.version_problem() {
             bail!(
@@ -139,8 +173,12 @@ impl Bridge {
         }
         let started = tokio::time::Instant::now();
         let deadline = started + Duration::from_secs(seconds);
+        let mut claimed = false;
         loop {
             if response.exists() {
+                if let Ok(mut answered) = self.answered.lock() {
+                    *answered = Some(std::time::Instant::now());
+                }
                 check_mailbox_file(&response, &self.paths.root)?;
                 ensure!(
                     std::fs::metadata(&response)?.len() <= crate::rpc::MAX_FRAME as u64,
@@ -179,6 +217,27 @@ impl Bridge {
                     return Ok(result);
                 }
                 return Ok(result);
+            }
+            if !claimed && started.elapsed() >= self.claim_limit {
+                let now = tokio::time::Instant::now();
+                if !pending.exists() {
+                    claimed = true;
+                } else if now >= deadline || !self.connected() {
+                    // Removal races the plug-in's claim (a rename): whoever wins decides.
+                    match std::fs::remove_file(&pending) {
+                        Ok(()) => {
+                            let text = if self.last_seen().is_none() {
+                                NEVER_SEEN
+                            } else {
+                                NOT_ANSWERING
+                            };
+                            bail!("{NOT_CONNECTED}: {text} The request did not run.");
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => claimed = true,
+                        // Windows refuses while the plug-in reads it; decide on the next poll.
+                        Err(_) => {}
+                    }
+                }
             }
             if tokio::time::Instant::now() >= deadline {
                 bail!(
@@ -379,6 +438,108 @@ mod tests {
             ["lightroom_status", "set_rating", "set_rating"]
         );
         assert_eq!(bridge.version_problem(), None);
+    }
+    fn spool() -> (tempfile::TempDir, Paths) {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            root: temp.path().join("state"),
+        };
+        paths.init().unwrap();
+        (temp, paths)
+    }
+    #[tokio::test]
+    async fn an_unclaimed_write_is_withdrawn_and_fails_fast() {
+        let (_temp, paths) = spool();
+        let bridge = Bridge::new(paths.clone(), 50)
+            .verifying_plugin()
+            .with_claim_limit(Duration::from_millis(200));
+        let started = std::time::Instant::now();
+        let error = bridge
+            .call("set_rating", json!({}))
+            .await
+            .unwrap_err()
+            .to_string();
+        // The version check fails first; the write itself is never queued.
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert_eq!(
+            error,
+            format!("{NOT_CONNECTED}: {NEVER_SEEN} The request did not run.")
+        );
+        assert_eq!(
+            std::fs::read_dir(paths.spool("requests")).unwrap().count(),
+            0
+        );
+        assert!(!bridge.connected());
+        let id = uuid::Uuid::new_v4().to_string();
+        let error = Bridge::new(paths.clone(), 50)
+            .with_claim_limit(Duration::from_millis(200))
+            .call_id(&id, "set_rating", json!({}), 90)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.starts_with(NOT_CONNECTED), "{error}");
+        assert!(
+            bridge.operation(&id).is_err(),
+            "withdrawn requests leave nothing"
+        );
+    }
+    #[tokio::test]
+    async fn a_live_plugin_defers_withdrawal_until_the_deadline() {
+        let (_temp, paths) = spool();
+        std::fs::write(paths.root.join("lightroom.json"), "{}").unwrap();
+        let bridge = Bridge::new(paths.clone(), 50).with_claim_limit(Duration::from_millis(100));
+        assert!(bridge.connected());
+        let started = std::time::Instant::now();
+        let error = bridge
+            .call_id(
+                &uuid::Uuid::new_v4().to_string(),
+                "set_rating",
+                json!({}),
+                1,
+            )
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(started.elapsed() >= Duration::from_secs(1));
+        assert_eq!(
+            error,
+            format!("{NOT_CONNECTED}: {NOT_ANSWERING} The request did not run.")
+        );
+        assert_eq!(
+            std::fs::read_dir(paths.spool("requests")).unwrap().count(),
+            0
+        );
+    }
+    #[tokio::test]
+    async fn a_request_claimed_before_the_limit_keeps_waiting() {
+        let (_temp, paths) = spool();
+        let bridge = Bridge::new(paths.clone(), 50).with_claim_limit(Duration::from_millis(300));
+        let id = uuid::Uuid::new_v4().to_string();
+        let plugin = {
+            let (paths, id) = (paths.clone(), id.clone());
+            std::thread::spawn(move || {
+                let name = format!("{id}.json");
+                std::thread::sleep(Duration::from_millis(250));
+                std::fs::rename(
+                    paths.spool("requests").join(&name),
+                    paths.spool("running").join(&name),
+                )
+                .unwrap();
+                std::thread::sleep(Duration::from_millis(500));
+                atomic_json(
+                    &paths.spool("responses").join(&name),
+                    &json!({"version":1,"id":id,"ok":true,"result":{"done":true}}),
+                )
+                .unwrap();
+            })
+        };
+        let result = bridge
+            .call_id(&id, "set_rating", json!({}), 5)
+            .await
+            .unwrap();
+        plugin.join().unwrap();
+        assert_eq!(result["done"], true);
+        assert!(bridge.connected());
     }
     #[test]
     fn plugin_release_matches_the_companion() {

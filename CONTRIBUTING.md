@@ -81,7 +81,7 @@ Maintainers only.
 git tag v1.0.0 && git push origin v1.0.0
 ```
 
-The Release workflow builds macOS and Windows, packages them with `scripts/package.py`, and creates a GitHub release with two ZIP files, the `.mcpb` bundle, the npm tarball and `SHA256SUMS`.
+The Release workflow builds macOS and Windows, packages them with `scripts/package.py`, and creates a GitHub release with two ZIP files and the `.mcpb` bundle (each also under a name without the version, which the README links to), the npm tarball and `SHA256SUMS`.
 
 3. Publish npm by hand from the release's tarball:
 

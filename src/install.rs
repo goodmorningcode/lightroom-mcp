@@ -436,6 +436,7 @@ pub async fn ensure_daemon(paths: &Paths) -> Result<()> {
     if ready(paths).await? {
         return Ok(());
     }
+    paths.check_socket()?;
     let lock = lock_file(paths, "startup.lock")?;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
     lock_until(&lock, deadline, "Companion startup is busy; retry shortly").await?;

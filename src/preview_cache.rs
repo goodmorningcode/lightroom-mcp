@@ -249,6 +249,9 @@ async fn connected_catalog(jobs: &Jobs) -> Result<Value> {
         .call_id(&id, "lightroom_status", json!({}), 10)
         .await
         .map_err(|e| {
+            if e.to_string().starts_with(crate::bridge::NOT_CONNECTED) {
+                return e;
+            }
             anyhow::anyhow!(
                 "LIGHTROOM_NOT_CONNECTED: Lightroom did not answer within 10 seconds ({e})"
             )

@@ -454,7 +454,13 @@ def main():
                 assert {t['name'] for t in tools} == {t['name'] for t in expected}
                 jobs = client.request(3, 'tools/call', {'name': 'list_jobs', 'arguments': {}})
                 assert jobs.get('isError') is not True, jobs
+            # No Lightroom here: a call that needs it fails fast instead of queueing for 90 s.
+            started = time.monotonic()
+            status = clients[0].request(4, 'tools/call', {'name': 'lightroom_status', 'arguments': {}})
+            assert status.get('isError') is True and 'LIGHTROOM_NOT_CONNECTED' in json.dumps(status), status
+            assert time.monotonic() - started < 20, time.monotonic() - started
             doctor = output(binary, env, 'doctor')
+            assert doctor['lightroom'] == 'not connected' and doctor['pending_operations'] == 0, doctor
             daemon_pid = doctor['pid']
             assert Path(doctor['state_directory']) == where.state
             config = where.state / 'config.json'
