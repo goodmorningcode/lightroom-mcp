@@ -13,7 +13,7 @@ BY_NAME = {t['name']: t for t in TOOLS}
 
 
 def test_tool_count():
-    assert len(BY_NAME) == len(TOOLS) == 62
+    assert len(BY_NAME) == len(TOOLS) == 63
 
 
 def test_single_source_is_reproducible():
@@ -218,3 +218,21 @@ def test_comparisons_bind_baseline_and_acceptance_without_caller_paths():
     accept = Draft202012Validator(BY_NAME['accept_edit_comparison']['validation'])
     assert list(accept.iter_errors(args))
     accept.validate({**args, 'candidate_id': args['comparison_id'], 'expected_accepted_id': args['comparison_id']})
+
+
+def test_match_reference_contract():
+    t = BY_NAME['match_reference']
+    assert t['backend'] == 'companion' and t['write'] and t['annotations']['destructiveHint']
+    assert len(json.dumps(t, separators=(',', ':'))) < 4000
+    wire = json.dumps(t['inputSchema'], separators=(',', ':'))
+    assert len(t['description']) < 420 and len(wire) < 900
+    v = Draft202012Validator(t['validation'])
+    v.validate({'catalog_id': 'c', 'photo_ids': ['1'], 'reference_ids': ['2']})
+    v.validate({'catalog_id': 'c', 'photo_ids': ['1'], 'reference_files': ['/x/ref.jpg'], 'strength': 50, 'suggest_only': True, 'snapshot': False})
+    for bad in [{'photo_ids': ['1']},
+                {'photo_ids': [], 'reference_ids': ['2']},
+                {'photo_ids': [str(i) for i in range(1, 22)], 'reference_ids': ['2']},
+                {'photo_ids': ['1'], 'reference_ids': [str(i) for i in range(2, 8)]},
+                {'photo_ids': ['1'], 'reference_ids': ['2'], 'strength': 101},
+                {'photo_ids': ['1'], 'reference_ids': ['2'], 'settings': {'Exposure2012': 1}}]:
+        assert list(v.iter_errors({'catalog_id': 'c', **bad})), bad

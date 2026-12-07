@@ -113,6 +113,7 @@ impl App {
             "compare_photo_edit" => crate::comparison::compare(&self.jobs, args).await,
             "accept_edit_comparison" => crate::comparison::accept(&self.jobs.paths, args),
             "analyze_photos" => crate::analysis::analyze(&self.jobs, args).await,
+            "match_reference" => crate::matching::run(&self.jobs, args).await,
             "create_contact_sheet" => crate::contact_sheet::create(&self.jobs, args).await,
             "get_photo_preview" => crate::preview_cache::preview(&self.jobs, args).await,
             "apply_photo_decisions" => self.jobs.photo_decisions(args).await,
