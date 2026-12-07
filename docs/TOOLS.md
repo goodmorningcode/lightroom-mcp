@@ -1,6 +1,6 @@
 # Tools
 
-Lightroom MCP gives your assistant 62 tools. You do not call them yourself; you ask in plain language and the assistant picks. This page lists what is available.
+Lightroom MCP gives your assistant 65 tools. You do not call them yourself; you ask in plain language and the assistant picks. This page lists what is available.
 
 ## Find and look
 
@@ -22,6 +22,9 @@ Lightroom MCP gives your assistant 62 tools. You do not call them yourself; you 
 | `set_develop_settings` | Change Develop sliders on one photo or many, including Color Grading, B&W mix, Calibration and lens corrections, then check each result. One group of photos can get the same settings with per-photo exposure offsets, and `relative` adds to the current values. |
 | `apply_look` | Apply one of ten built-in looks (curves, colour, grain) at a chosen strength, leaving exposure, white balance and basic tone as they are. |
 | `apply_auto_adjustments` | Apply Lightroom's Auto tone and/or Auto white balance to photos without changing your selection. |
+| `match_reference` | Bring up to 20 photos toward the look of 1 to 5 reference photos. The references can be catalog photos or JPEG files in an allowed folder. It measures on your computer and adjusts exposure, contrast, white balance, vibrance or saturation, and the shadow and highlight wheels of Color Grading, in up to three measured rounds. It reports what changed and what difference is left, and flags photos that are too different from the reference. `suggest_only` proposes settings without changing anything. `strength` sets how far to go. |
+| `set_lens_blur` | Read or set Lens Blur (amount, focal range, bokeh shape, cat eye and highlights boost), or turn it off. Needs Lightroom Classic 13.3 or newer. |
+| `apply_denoise` | Apply AI Denoise, or change its amount. One photo per call. Needs Lightroom Classic 15 or newer. |
 | `copy_develop_settings` | Copy develop settings from one photo to others, all or chosen ones. |
 | `capture_edit_baseline` | Save a photo's starting look so later edits can be compared with it. |
 | `compare_photo_edit` | Show the starting, last accepted and current versions side by side. |
@@ -47,7 +50,7 @@ Lightroom MCP gives your assistant 62 tools. You do not call them yourself; you 
 | Tool | What it does |
 | --- | --- |
 | `list_masks` | List the masks on one photo. |
-| `create_mask` | Add an AI subject, sky or background mask, or a radial or linear mask; or add, subtract or intersect subject, sky or background on an existing mask. Positions are fractions of the photo as displayed (after rotation and crop); linear `angle` 0 is strongest at the top, fading downward. |
+| `create_mask` | Add a subject, sky, background or people mask (people needs Lightroom Classic 12 or newer), a luminance, color or depth range mask (these start at Lightroom's default range; depth needs depth data), or a radial or linear mask; or add, subtract or intersect any of these except radial and linear on an existing mask. Positions are fractions of the photo as displayed (after rotation and crop); linear `angle` 0 is strongest at the top, fading downward. |
 | `get_mask_settings` | Read the local adjustments and shape of one mask. |
 | `set_mask_settings` | Change the local adjustments of one mask. |
 | `set_mask_geometry` | Move, resize, rotate or feather one radial or linear mask. |

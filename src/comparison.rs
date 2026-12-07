@@ -77,7 +77,7 @@ fn uuid(s: &str) -> Result<&str> {
 fn arg<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
     v[key].as_str().with_context(|| format!("Missing {key}"))
 }
-fn hash(bytes: &[u8]) -> String {
+pub(crate) fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 fn lock(path: &Path, root: &Path) -> Result<File> {
@@ -250,7 +250,8 @@ async fn render(
     })
     .await?
 }
-fn validate_render(mut v: Value, size: u32, fresh: bool) -> Result<RenderedFrame> {
+/// JPEG bytes of a preview reply after its provenance and size checks.
+pub(crate) fn reply_jpeg(v: &Value, fresh: bool) -> Result<Vec<u8>> {
     let verified = v["source"] == "render" && v["freshness"] == "verified";
     let thumbnail =
         (v["source"] == "thumbnail" || v["source"] == "cache") && v["freshness"] == "unverified";
@@ -267,16 +268,28 @@ fn validate_render(mut v: Value, size: u32, fresh: bool) -> Result<RenderedFrame
         encoded.len() <= MAX_JPEG.div_ceil(3) * 4,
         "Comparison image exceeds limit"
     );
-    let bytes = STANDARD.decode(encoded)?;
-    let (image, profile) = contact_sheet::decode_profiled(&bytes)?;
-    // The bridge limits every preview to the requested size before it gets here.
+    Ok(STANDARD.decode(encoded)?)
+}
+/// The bridge limits every preview to the requested size before it gets here.
+pub(crate) fn check_dimensions(
+    image: &RgbImage,
+    size: u32,
+    width: &Value,
+    height: &Value,
+) -> Result<()> {
     ensure!(
         image.width() <= size
             && image.height() <= size
-            && v["width"] == image.width()
-            && v["height"] == image.height(),
+            && *width == image.width()
+            && *height == image.height(),
         "Comparison dimensions mismatch"
     );
+    Ok(())
+}
+fn validate_render(mut v: Value, size: u32, fresh: bool) -> Result<RenderedFrame> {
+    let bytes = reply_jpeg(&v, fresh)?;
+    let (image, profile) = contact_sheet::decode_profiled(&bytes)?;
+    check_dimensions(&image, size, &v["width"], &v["height"])?;
     let photo_ref = arg(&v, "photo_ref")?.to_owned();
     let settings = v["settings"].take();
     ensure!(
