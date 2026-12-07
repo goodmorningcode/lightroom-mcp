@@ -216,8 +216,8 @@ function controller.setValue(key,value)
     if controllerHook then controllerHook()end
 end
 function controller.createNewMask(kind,subtype)
-    -- Documented aiSelection subtypes (SDK 11, people since SDK 12).
-    local valid={subject=1,sky=1,background=1,people=1}
+    -- Documented aiSelection subtypes (SDK 11).
+    local valid={subject=1,sky=1,background=1}
     assert(kind=='aiSelection' and valid[subtype],'undocumented mask type');if createEmpty then return end
     local p=localState();selectedMask=uuid();p.masks[selectedMask]={kind=subtype,values={}}
 end
@@ -2707,32 +2707,26 @@ local function withVersion(major,minor,fn)
     local v=App.versionTable;App.versionTable=function()return {major=major,minor=minor}end
     local ok,e=pcall(fn);App.versionTable=v;assert(ok,e)
 end
-local EXPECT={people={'aiSelection','people'}}
-test('people masks use the documented createNewMask type and can be combined',function()
-    for t,want in pairs(EXPECT) do
-        local r=call('create_mask',{photo_id=ref(),mask_type=t})
-        local tool=r.mask.tools[1];assert(r.mask_id and tool.Type==want[1] and tool.Subtype==want[2],J.encode(r))
-    end
+test('AI mask parts can be combined; people masks are not offered',function()
     local base=call('create_mask',{photo_id=ref(),mask_type='subject'})
     local sub;controller.subtractFromCurrentMask=function(kind,subtype)sub={kind,subtype}end
     local saved=controller.getAllMasks
     controller.getAllMasks=function()local rows=saved();for _,row in ipairs(rows)do if row.ID==base.mask_id and sub then row.Tools[2]={ID='x',Type=sub[1],Subtype=sub[2]} end end;return rows end
-    local ok,e=pcall(call,'create_mask',{photo_id=ref(),mask_type='people',mask_id=base.mask_id,operation='subtract'})
+    local ok,e=pcall(call,'create_mask',{photo_id=ref(),mask_type='sky',mask_id=base.mask_id,operation='subtract'})
     controller.getAllMasks=saved;controller.subtractFromCurrentMask=nil
-    assert(ok,e);assert(sub[1]=='aiSelection' and sub[2]=='people')
+    assert(ok,e);assert(sub[1]=='aiSelection' and sub[2]=='sky')
+    rejects(function()call('create_mask',{photo_id=ref(),mask_type='people'})end,'INVALID_ARGUMENT')
 end)
-test('people without people and people on old Lightroom fail without success',function()
+test('empty AI results and old Lightroom fail without success',function()
     createEmpty=true
-    local ok,e=pcall(call,'create_mask',{photo_id=ref(),mask_type='people'})
-    assert(not ok and tostring(e):find('found no people',1,true),tostring(e))
-    ok,e=pcall(call,'create_mask',{photo_id=ref(),mask_type='sky'})
+    local ok,e=pcall(call,'create_mask',{photo_id=ref(),mask_type='sky'})
     assert(not ok and tostring(e):find('did not produce a mask',1,true),tostring(e))
     createEmpty=false
-    withVersion(11,4,function()
-        local ok,e=pcall(call,'create_mask',{photo_id=ref(3),mask_type='people'})
+    withVersion(10,4,function()
+        local ok,e=pcall(call,'create_mask',{photo_id=ref(3),mask_type='subject'})
         assert(not ok and tostring(e):find('UNSUPPORTED_FEATURE',1,true) and active.target~=active.photosById[3],tostring(e))
     end)
-    rejects(function()call('create_mask',{photo_id=ref(),mask_type='people',geometry=radialGeometry()})end,'INVALID_ARGUMENT')
+    rejects(function()call('create_mask',{photo_id=ref(),mask_type='subject',geometry=radialGeometry()})end,'INVALID_ARGUMENT')
     rejects(function()call('create_mask',{photo_id=ref(),mask_type='radial',geometry=radialGeometry(),mask_id='m',operation='add'})end,'INVALID_ARGUMENT')
 end)
 test('lens blur writes, confirms the saved settings and reports only changes',function()withVersion(13,3,function()

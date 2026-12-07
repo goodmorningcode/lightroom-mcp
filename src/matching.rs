@@ -65,13 +65,18 @@ fn len(v: [f64; 2]) -> f64 {
 }
 
 /// One colour class: share of the colour-valid pixels, mean lightness, mean
-/// (a, b) and mean chroma, all Oklab x100.
+/// (a, b) and mean chroma, all Oklab x100. Hue classes also keep `hc`, the
+/// mean chroma per unit lightness of every pixel of that hue with chroma of
+/// at least HUE_MIN_C from the neutral balance, near-neutral ones included: membership then barely
+/// changes with saturation, and a muted picture reads as lower `hc` rather
+/// than as fewer coloured pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Class {
     share: f64,
     l: f64,
     ab: [f64; 2],
     c: f64,
+    hc: f64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -105,10 +110,14 @@ pub(crate) fn oklab(r: f64, g: f64, b: f64) -> [f64; 3] {
     ]
 }
 
+const HUE_MIN_C: f32 = 1.5;
 pub(crate) fn class_of(l: f32, a: f32, b: f32) -> usize {
     if a.hypot(b) < NEUTRAL_C {
         return ZONES.iter().position(|&z| l < z).unwrap_or(2);
     }
+    hue_class(a, b)
+}
+fn hue_class(a: f32, b: f32) -> usize {
     let h = b.atan2(a).to_degrees().rem_euclid(360.0);
     match HUE_EDGES.iter().position(|&e| h < e) {
         Some(0) | None => NEUTRAL,
@@ -132,6 +141,8 @@ pub(crate) fn measure(img: &RgbImage) -> Stats {
     };
     let lut = srgb_lut();
     let mut sums = [[0f64; 5]; CLASSES];
+    let mut hue = [[0f64; 2]; CLASSES];
+    let mut pixels = Vec::with_capacity(img.len() / 3);
     let mut total = 0f64;
     for p in img.pixels() {
         // Clipped pixels carry no colour information.
@@ -147,15 +158,35 @@ pub(crate) fn measure(img: &RgbImage) -> Stats {
         s[3] += b;
         s[4] += a.hypot(b);
         total += 1.0;
+        pixels.push([l, a, b]);
+    }
+    // Chroma of each hue measured from the neutral balance, so a cast does
+    // not read as saturation.
+    let neutral = sums[..NEUTRAL]
+        .iter()
+        .fold([0.0; 3], |n, s| [n[0] + s[0], n[1] + s[2], n[2] + s[3]]);
+    let balance = [
+        neutral[1] / neutral[0].max(1.0),
+        neutral[2] / neutral[0].max(1.0),
+    ];
+    for [l, a, b] in pixels {
+        let (a, b) = (a - balance[0], b - balance[1]);
+        if a.hypot(b) >= f64::from(HUE_MIN_C) {
+            let h = &mut hue[hue_class(a as f32, b as f32)];
+            h[0] += 1.0;
+            h[1] += a.hypot(b) * 50.0 / l.max(1.0);
+        }
     }
     Stats {
-        cls: sums.map(|s| {
+        cls: std::array::from_fn(|i| {
+            let (s, h) = (sums[i], hue[i]);
             let n = s[0].max(1.0);
             Class {
                 share: s[0] / total.max(1.0),
                 l: s[1] / n,
                 ab: [s[2] / n, s[3] / n],
                 c: s[4] / n,
+                hc: h[1] / h[0].max(1.0),
             }
         }),
     }
@@ -178,6 +209,7 @@ pub(crate) fn combine(all: &[Stats]) -> Stats {
                 l: mean(&|c| c.l),
                 ab: [mean(&|c| c.ab[0]), mean(&|c| c.ab[1])],
                 c: mean(&|c| c.c),
+                hc: mean(&|c| c.hc),
             }
         }),
     }
@@ -206,6 +238,7 @@ fn goal(target: &Stats, reference: &Stats, strength: f64) -> Stats {
                 l: mix(t.l, r.l),
                 ab: [mix(t.ab[0], r.ab[0]), mix(t.ab[1], r.ab[1])],
                 c: mix(t.c, r.c),
+                hc: mix(t.hc, r.hc),
             }
         }),
     }
@@ -248,25 +281,32 @@ pub(crate) fn fit(t: &Stats, g: &Stats, w: &[f64; CLASSES]) -> Model {
         0.0
     };
     let e = dm - k * xm;
-    // Colour: least squares for s, shift_a, shift_b over both axes of every class.
     // Colour per unit lightness (scaled to L 50): Oklab chroma shrinks with
     // lightness, so exposure alone must not read as a saturation change.
     let n = |c: &Class, j: usize| c.ab[j] * 50.0 / c.l.max(1.0);
-    let (a, b) = (|i: usize| n(&t.cls[i], 0), |i: usize| n(&t.cls[i], 1));
     let (da, db) = (
         |i: usize| n(&g.cls[i], 0) - n(&t.cls[i], 0),
         |i: usize| n(&g.cls[i], 1) - n(&t.cls[i], 1),
     );
-    let (ma, mb) = (avg(&a), avg(&b));
-    let (mda, mdb) = (avg(&da), avg(&db));
-    // Centred: s from the spread of chroma around the mean, shift from the means.
-    let var = avg(&|i| (a(i) - ma).powi(2) + (b(i) - mb).powi(2));
-    let s = if var > 4.0 {
-        avg(&|i| (a(i) - ma) * (da(i) - mda) + (b(i) - mb) * (db(i) - mdb)) / var
+    // Saturation from the hue classes' chroma ratio (see `Class::hc`), then the
+    // cast as what remains: ab_goal = (1 + s) ab + shift.
+    let hues = used
+        .iter()
+        .filter(|&&i| i >= NEUTRAL && t.cls[i].hc > 0.5 && g.cls[i].hc > 0.5)
+        .collect::<Vec<_>>();
+    let hw = hues.iter().map(|&&i| w[i]).sum::<f64>();
+    let s = if hw > 0.0 {
+        hues.iter()
+            .map(|&&i| w[i] * (g.cls[i].hc / t.cls[i].hc - 1.0))
+            .sum::<f64>()
+            / hw
     } else {
         0.0
     };
-    let shift = [mda - s * ma, mdb - s * mb];
+    let shift = [
+        avg(&|i| da(i) - s * n(&t.cls[i], 0)),
+        avg(&|i| db(i) - s * n(&t.cls[i], 1)),
+    ];
     let cost = avg(&|i| (g.cls[i].l - t.cls[i].l).powi(2) + da(i).powi(2) + db(i).powi(2)).sqrt();
     Model {
         e,
@@ -292,15 +332,22 @@ struct Slider {
 }
 #[rustfmt::skip]
 const SLIDERS: [Slider; 5] = [
-    Slider { key: "Exposure2012", band: 0.8, step: 1.0, learn: 0.05, range: 5.0, unit: 0.01, cap: 1.0 },
+    Slider { key: "Exposure2012", band: 0.8, step: 1.0, learn: 0.05, range: 5.0, unit: 0.05, cap: 1.0 },
     Slider { key: "Contrast2012", band: 2.0, step: 30.0, learn: 3.0, range: 100.0, unit: 1.0, cap: 30.0 },
-    Slider { key: "Temperature", band: 0.6, step: 15.0, learn: 2.0, range: 100.0, unit: 1.0, cap: 15.0 },
-    Slider { key: "Tint", band: 0.6, step: 15.0, learn: 2.0, range: 150.0, unit: 1.0, cap: 15.0 },
-    Slider { key: "Saturation", band: 0.6, step: 25.0, learn: 2.0, range: 100.0, unit: 1.0, cap: 25.0 },
+    Slider { key: "Temperature", band: 1.0, step: 15.0, learn: 2.0, range: 100.0, unit: 1.0, cap: 15.0 },
+    Slider { key: "Tint", band: 1.0, step: 15.0, learn: 2.0, range: 150.0, unit: 1.0, cap: 15.0 },
+    Slider { key: "Saturation", band: 1.0, step: 25.0, learn: 2.0, range: 100.0, unit: 1.0, cap: 25.0 },
 ];
 const TEMP: usize = 2;
 const SAT: usize = 4;
 const KELVIN_CAP: f64 = 0.15;
+/// Written values are coarse on purpose: steps finer than these only chase
+/// preview noise and make repeated runs disagree.
+const KELVIN_STEP: f64 = 50.0;
+/// A further round is kept only if it lowers the cost by this much, or by
+/// ACCEPT_SHARE of it, whichever is more.
+const ACCEPT_MIN: f64 = 0.3;
+const ACCEPT_SHARE: f64 = 0.1;
 
 /// Residual per slider, current minus goal, each growing with its slider:
 /// lightness change at L 50 (50 e), contrast (50 k),
@@ -366,9 +413,12 @@ impl Mapping {
             .enumerate()
             .map(|(i, sl)| {
                 let v = if i == TEMP && self.kelvin {
-                    (-1e6 / u.s[i].min(-20.0)).clamp(2000.0, 50000.0).round()
+                    ((-1e6 / u.s[i].min(-20.0)).clamp(2000.0, 50000.0) / KELVIN_STEP).round()
+                        * KELVIN_STEP
                 } else {
-                    (u.s[i].clamp(-sl.range, sl.range) / sl.unit).round() * sl.unit
+                    ((u.s[i].clamp(-sl.range, sl.range) / sl.unit).round() * sl.unit * 100.0)
+                        .round()
+                        / 100.0
                 };
                 (self.key(i).to_owned(), json!(v))
             })
@@ -379,13 +429,13 @@ impl Mapping {
         self.read(&Value::Object(self.values(u)))
     }
     /// Keys whose stored value differs from `base`, with the new value.
+    /// Keys whose new value differs from what `base` rounds to, with the new
+    /// value. A key the loop left alone is never written, however `base` was rounded.
     pub(crate) fn diff(&self, u: &Controls, base: &Value) -> Map<String, Value> {
+        let old = self.values(&self.quantize(&self.read(base)));
         self.values(u)
             .into_iter()
-            .filter(|(k, v)| {
-                let old = base[k.as_str()].as_f64().unwrap_or(0.0);
-                v.as_f64().is_none_or(|v| (v - old).abs() > 1e-6)
-            })
+            .filter(|(k, v)| v.as_f64() != old[k.as_str()].as_f64())
             .collect()
     }
 }
@@ -401,7 +451,8 @@ pub(crate) struct Loop {
     gains: [f64; 5],
     caps: [f64; 5],
     pub(crate) capped: [bool; 5],
-    pub(crate) start: Controls,
+    /// Caps are measured from here: the photo before the first of repeated matches.
+    pub(crate) origin: Controls,
     pub(crate) best: Controls,
     best_r: [f64; 5],
     pub(crate) best_cost: f64,
@@ -449,7 +500,7 @@ impl Loop {
             gains: prior,
             caps,
             capped: [false; 5],
-            start,
+            origin: start,
             best: start,
             best_r: residual(&model, chroma),
             best_cost: model.cost,
@@ -463,6 +514,14 @@ impl Loop {
     }
     pub(crate) fn residual(&self) -> [f64; 5] {
         self.best_r
+    }
+    /// Measure caps from earlier values (a repeat of a match on the same photo).
+    pub(crate) fn anchored(mut self, origin: &Value) -> Self {
+        self.origin = self.map.quantize(&self.map.read(origin));
+        if self.map.kelvin {
+            self.caps[TEMP] = KELVIN_CAP * self.origin.s[TEMP].abs();
+        }
+        self
     }
     fn assess(&self, m: &Stats) -> ([f64; 5], f64) {
         let model = fit(m, &self.goal, &self.w);
@@ -487,8 +546,8 @@ impl Loop {
             }
             let want = b.s[i] + (-r[i] / g[i] * k).clamp(-sl.step, sl.step);
             let (lo, hi) = (
-                self.start.s[i] - self.caps[i],
-                self.start.s[i] + self.caps[i],
+                self.origin.s[i] - self.caps[i],
+                self.origin.s[i] + self.caps[i],
             );
             if want < lo || want > hi {
                 self.capped[i] = true;
@@ -535,7 +594,7 @@ impl Loop {
             }
         }
         self.trace.push(cost);
-        if cost < self.best_cost - 0.05 {
+        if cost < self.best_cost - ACCEPT_MIN.max(ACCEPT_SHARE * self.best_cost) {
             self.best = u;
             self.best_r = now;
             self.best_cost = cost;
@@ -550,7 +609,7 @@ impl Loop {
         (0..5)
             .filter(|&i| {
                 self.capped[i]
-                    && ((self.best.s[i] - self.start.s[i]).abs() - self.caps[i]).abs()
+                    && ((self.best.s[i] - self.origin.s[i]).abs() - self.caps[i]).abs()
                         <= SLIDERS[i].unit.max(self.caps[i] * 0.02)
             })
             .map(|i| self.map.key(i))
@@ -727,6 +786,72 @@ struct Options {
     first: Map<String, Value>,
 }
 
+/// Settings this tool may change, as remembered between calls.
+const ANCHOR_KEYS: [&str; 6] = [
+    "Exposure2012",
+    "Contrast2012",
+    "Temperature",
+    "Tint",
+    "Vibrance",
+    "Saturation",
+];
+/// Most photos remembered; the oldest is forgotten first.
+const ANCHOR_LIMIT: usize = 512;
+fn pick(settings: &Value) -> Value {
+    Value::Object(
+        ANCHOR_KEYS
+            .iter()
+            .map(|k| ((*k).to_owned(), settings[*k].clone()))
+            .collect(),
+    )
+}
+fn same(a: &Value, b: &Value) -> bool {
+    ANCHOR_KEYS
+        .iter()
+        .all(|k| match (a[*k].as_f64(), b[*k].as_f64()) {
+            (Some(x), Some(y)) => (x - y).abs() < 0.011,
+            (x, y) => x.is_none() && y.is_none(),
+        })
+}
+/// In memory only, per catalog and photo: the values before the first match
+/// and the values the tool last left. A call that finds the photo exactly as
+/// the tool left it is a repeat, and its caps count from the first start; any
+/// other edit in between starts afresh.
+#[derive(Default)]
+pub(crate) struct Anchors {
+    entries: std::collections::VecDeque<(String, Value, Value)>,
+}
+impl Anchors {
+    /// Values to measure caps from, for a photo currently holding `settings`.
+    pub(crate) fn origin(&mut self, key: &str, settings: &Value) -> Value {
+        let now = pick(settings);
+        if let Some(pos) = self.entries.iter().position(|e| e.0 == key) {
+            let (_, start, last) = self.entries.remove(pos).expect("entry");
+            if same(&last, &now) {
+                self.entries
+                    .push_back((key.to_owned(), start.clone(), last));
+                return start;
+            }
+        }
+        if self.entries.len() >= ANCHOR_LIMIT {
+            self.entries.pop_front();
+        }
+        self.entries
+            .push_back((key.to_owned(), now.clone(), now.clone()));
+        now
+    }
+    /// Record what the photo holds after a match.
+    pub(crate) fn wrote(&mut self, key: &str, settings: &Value) {
+        if let Some(e) = self.entries.iter_mut().find(|e| e.0 == key) {
+            e.2 = pick(settings);
+        }
+    }
+}
+fn anchors() -> &'static std::sync::Mutex<Anchors> {
+    static A: OnceLock<std::sync::Mutex<Anchors>> = OnceLock::new();
+    A.get_or_init(Default::default)
+}
+
 async fn target(
     jobs: &Jobs,
     catalog: &Value,
@@ -742,7 +867,9 @@ async fn target(
     } = first;
     let mut row = Map::new();
     row.insert("photo_ref".into(), json!(photo_ref));
-    let mut lp = Loop::new(reference, &initial, &base, o.strength);
+    let key = format!("{catalog}|{photo_ref}");
+    let origin = anchors().lock().expect("anchors").origin(&key, &base);
+    let mut lp = Loop::new(reference, &initial, &base, o.strength).anchored(&origin);
     let mut detail = Map::new();
     let why = lp.unreliable();
     // A wrong write is worse than none: low coverage only proposes.
@@ -759,6 +886,11 @@ async fn target(
         let mut stale = false;
         'rounds: while let Some(u) = lp.plan() {
             let values = lp.map.diff(&u, &settings);
+            // Every change rounded away: nothing to write.
+            if values.is_empty() {
+                lp.pending = None;
+                break;
+            }
             let safety = if lp.writes == 0 {
                 o.first.clone()
             } else {
@@ -782,20 +914,26 @@ async fn target(
                     continue 'rounds;
                 }
             }
-            // The write happened but no new pixels arrived: stop, keep it, say so.
+            // The write happened but no new pixels arrived: count it, return to
+            // the last measured state (an unmeasured value would make runs disagree), say so.
+            lp.pending = None;
             lp.current = u;
-            lp.best = u;
             lp.writes += 1;
             stale = true;
             break;
         }
-        let reverted = lp.current != lp.best;
+        let restore = lp.map.diff(&lp.best, &settings);
+        let reverted = lp.current != lp.best && !restore.is_empty();
         if reverted {
-            let values = lp.map.diff(&lp.best, &settings);
-            let safety = guard(&settings, &values);
-            write(jobs, catalog, &photo_ref, values, safety).await?;
+            let safety = guard(&settings, &restore);
+            write(jobs, catalog, &photo_ref, restore.clone(), safety).await?;
             lp.writes += 1;
         }
+        let mut now = settings.clone();
+        for (k, v) in restore {
+            now[k] = v;
+        }
+        anchors().lock().expect("anchors").wrote(&key, &now);
         row.insert("set".into(), Value::Object(lp.map.diff(&lp.best, &base)));
         row.insert("left".into(), public(&lp.residual(), lp.coverage));
         row.insert("steps".into(), json!(lp.writes));
@@ -1030,7 +1168,7 @@ mod tests {
             &json!({"Temperature":5500}),
             1.0,
         );
-        let start = lp.start;
+        let start = lp.origin;
         let moved = lp
             .plan()
             .map_or([0.0; 5], |u| std::array::from_fn(|i| u.s[i] - start.s[i]));
@@ -1114,6 +1252,9 @@ mod tests {
         dark: f64,
         shares: [f64; 7],
         map: Mapping,
+        /// Preview noise: 0 for none, else the seed of small per-render jitter.
+        noise: u64,
+        renders: std::cell::Cell<u64>,
     }
     impl Fake {
         fn new(k: f64, cast: [f64; 3], dark: f64, kelvin: bool) -> Self {
@@ -1123,6 +1264,8 @@ mod tests {
                 dark,
                 shares: [2.0, 1.0, 0.5, 3.0, 1.0, 2.0, 0.5],
                 map: Mapping::new(kelvin, false),
+                noise: 0,
+                renders: std::cell::Cell::new(0),
             }
         }
         fn render(&self, u: &Controls) -> Stats {
@@ -1142,7 +1285,25 @@ mod tests {
                 sat: (1.0 + (sat / 100.0).tanh() * if self.map.vibrance { 0.7 } else { 1.0 })
                     .max(0.0),
             };
-            measure(&scene(self.shares, look))
+            let mut m = measure(&scene(self.shares, look));
+            if self.noise > 0 {
+                // Another JPEG of the same state (cache level or thumbnail) measures slightly differently.
+                let n = self.renders.get() + 1;
+                self.renders.set(n);
+                let mut x = self.noise.wrapping_mul(6_364_136_223_846_793_005) ^ n;
+                let mut jitter = |size: f64| {
+                    x = x
+                        .wrapping_mul(6_364_136_223_846_793_005)
+                        .wrapping_add(1_442_695_040_888_963_407);
+                    ((x >> 33) as f64 / f64::from(1u32 << 31) - 0.5) * 2.0 * size
+                };
+                for c in &mut m.cls {
+                    c.l += jitter(0.15);
+                    c.ab = [c.ab[0] + jitter(0.1), c.ab[1] + jitter(0.1)];
+                    c.hc *= 1.0 + jitter(0.01);
+                }
+            }
+            m
         }
     }
 
@@ -1193,7 +1354,7 @@ mod tests {
             assert!(lp.best_cost < lp.trace[0] * 0.6, "k={k}: {:?}", lp.trace);
             let set = lp.map.diff(&lp.best, &settings);
             assert!(set.contains_key("Exposure2012"), "{set:?}");
-            let own = lp.map.values(&lp.start);
+            let own = lp.map.values(&lp.origin);
             assert!(set.keys().all(|k| own.contains_key(k)) && own.len() == 5);
             let t = set
                 .get("Temperature")
@@ -1249,7 +1410,7 @@ mod tests {
         ));
         let settings = json!({"Temperature":5000,"Exposure2012":0.5});
         let mut lp = Loop::new(&reference, &dark, &settings, 1.0);
-        let start = lp.start;
+        let start = lp.origin;
         let mut total = [0.0; 5];
         while let Some(u) = lp.plan() {
             total = std::array::from_fn(|i| u.s[i] - start.s[i]);
@@ -1257,7 +1418,7 @@ mod tests {
             lp.observe(&measure(&scene(
                 EVEN,
                 Look {
-                    gain: 0.1 * 2f64.powf(total[0] * 0.3),
+                    gain: 0.1 * 2f64.powf(total[0]),
                     wb: [0.8, 1.0, 1.3],
                     ..PLAIN
                 },
@@ -1349,6 +1510,111 @@ mod tests {
                 json!({"steps":0,"photos":["1","2"]}),
                 json!({"steps":1,"photos":["3"]})
             ]
+        );
+    }
+
+    #[test]
+    fn a_matched_photo_writes_nothing() {
+        let reference = measure(&scene(EVEN, PLAIN));
+        // Values that do not sit on the written grid stay untouched.
+        let settings = json!({"Temperature":5512,"Exposure2012":0.33,"Contrast2012":7});
+        let mut lp = Loop::new(&reference, &reference, &settings, 1.0);
+        assert!(lp.plan().is_none());
+        assert!(lp.map.diff(&lp.best, &settings).is_empty());
+        let mut moved = lp.best;
+        moved.s[1] += 10.0;
+        assert_eq!(
+            lp.map.diff(&moved, &settings).keys().collect::<Vec<_>>(),
+            vec!["Contrast2012"]
+        );
+    }
+
+    #[test]
+    fn repeats_keep_caps_from_the_first_start() {
+        let mut anchors = Anchors::default();
+        let before = json!({"Contrast2012":0,"Temperature":5500});
+        assert_eq!(anchors.origin("c|1", &before)["Contrast2012"], json!(0));
+        let after = json!({"Contrast2012":-30,"Temperature":5500});
+        anchors.wrote("c|1", &after);
+        // The photo as the tool left it: a repeat, caps count from the first start.
+        assert_eq!(anchors.origin("c|1", &after)["Contrast2012"], json!(0));
+        // Changed by hand in between: a fresh start.
+        let edited = json!({"Contrast2012":-10,"Temperature":5500});
+        assert_eq!(anchors.origin("c|1", &edited)["Contrast2012"], json!(-10));
+        for i in 0..ANCHOR_LIMIT + 5 {
+            anchors.origin(&format!("c|{}", i + 10), &before);
+        }
+        assert!(anchors.entries.len() <= ANCHOR_LIMIT);
+        // A loop anchored at the first start cannot pass the cap again.
+        let flat = measure(&scene(
+            EVEN,
+            Look {
+                contrast: 0.6,
+                ..PLAIN
+            },
+        ));
+        let settings = json!({"Contrast2012":-30,"Temperature":5500});
+        let mut lp = Loop::new(&flat, &measure(&scene(EVEN, PLAIN)), &settings, 1.0)
+            .anchored(&json!({"Contrast2012":0,"Temperature":5500}));
+        if let Some(u) = lp.plan() {
+            assert!(u.s[1] >= -30.0, "{:?}", u.s);
+        }
+    }
+
+    #[test]
+    fn noisy_previews_give_the_same_result() {
+        let reference = measure(&scene(
+            EVEN,
+            Look {
+                wb: [1.04, 1.0, 0.95],
+                contrast: 1.1,
+                sat: 0.9,
+                ..PLAIN
+            },
+        ));
+        let settings = json!({"Temperature":5500,"Tint":0,"Exposure2012":0});
+        let finals = (1..=6)
+            .map(|seed| {
+                let mut fake = Fake::new(1.0, [0.97, 1.0, 1.05], 0.75, true);
+                fake.noise = seed;
+                let lp = run_loop(&mut fake, &reference, &settings);
+                lp.map.values(&lp.best)
+            })
+            .collect::<Vec<_>>();
+        for f in &finals {
+            for (k, v) in f {
+                let first = finals[0][k].as_f64().unwrap();
+                let tol = match k.as_str() {
+                    "Temperature" => 50.0,
+                    "Exposure2012" => 0.1,
+                    _ => 2.0,
+                };
+                assert!(
+                    (v.as_f64().unwrap() - first).abs() <= tol,
+                    "{k}: {finals:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_muted_reference_lowers_saturation() {
+        let reference = measure(&scene(EVEN, Look { sat: 0.45, ..PLAIN }));
+        let settings = json!({"Temperature":5500});
+        let mut fake = Fake::new(1.0, [1.0; 3], 1.0, true);
+        let lp = run_loop(&mut fake, &reference, &settings);
+        let set = lp.map.diff(&lp.best, &settings);
+        assert!(!lp.map.vibrance && !set.contains_key("Vibrance"), "{set:?}");
+        assert!(set["Saturation"].as_f64().unwrap() < -10.0, "{set:?}");
+        // And a vivid one raises it, with Vibrance.
+        let vivid = measure(&scene(EVEN, Look { sat: 1.5, ..PLAIN }));
+        let lp = run_loop(&mut Fake::new(1.0, [1.0; 3], 1.0, true), &vivid, &settings);
+        assert!(lp.map.vibrance);
+        assert!(
+            lp.map.diff(&lp.best, &settings)["Vibrance"]
+                .as_f64()
+                .unwrap()
+                > 10.0
         );
     }
 }
