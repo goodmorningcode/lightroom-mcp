@@ -165,6 +165,7 @@ def test_resolver_is_read_only_and_does_not_allow_ambiguous_write_switch():
 @pytest.mark.parametrize('name,extra', [
     ('create_mask', {'mask_type': 'objects'}),
     ('create_mask', {'mask_type': 'landscape'}),
+    ('create_mask', {'mask_type': 'luminance_range'}),
     ('set_lens_blur', {'amount': 101}),
     ('set_lens_blur', {'bokeh': 'Star'}),
     ('set_lens_blur', {'focal_range': {'near': 10}}),

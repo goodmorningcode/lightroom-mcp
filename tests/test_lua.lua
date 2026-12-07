@@ -191,7 +191,7 @@ function controller.stopTracking(isLocal)
 end
 function controller.selectTool(tool)assert(tool=='loupe');localState()end
 function controller.getAllMasks()
-    local result={};for id,m in pairs(localState().masks)do result[#result+1]={ID=id,Name='Test mask',Hidden=false,Tools={{ID='tool-'..id,Type=m.type or 'aiSelection',Subtype=m.kind,Inverted=m.inverted or false}}} end;return result
+    local result={};for id,m in pairs(localState().masks)do result[#result+1]={ID=id,Name='Test mask',Hidden=false,Tools={{ID='tool-'..id,Type='aiSelection',Subtype=m.kind,Inverted=m.inverted or false}}} end;return result
 end
 function controller.getSelectedMask()return selectedMask end
 function controller.selectMask(id)assert(localState().masks[id]);selectedMask=id end
@@ -216,10 +216,10 @@ function controller.setValue(key,value)
     if controllerHook then controllerHook()end
 end
 function controller.createNewMask(kind,subtype)
-    -- Documented maskType/maskSubtype pairs (SDK 11, people since SDK 12).
-    local valid={aiSelection={subject=1,sky=1,background=1,people=1},rangeMask={color=1,luminance=1,depth=1}}
-    assert(valid[kind] and valid[kind][subtype],'undocumented mask type');if createEmpty then return end
-    local p=localState();selectedMask=uuid();p.masks[selectedMask]={kind=subtype,type=kind,values={}}
+    -- Documented aiSelection subtypes (SDK 11, people since SDK 12).
+    local valid={subject=1,sky=1,background=1,people=1}
+    assert(kind=='aiSelection' and valid[subtype],'undocumented mask type');if createEmpty then return end
+    local p=localState();selectedMask=uuid();p.masks[selectedMask]={kind=subtype,values={}}
 end
 -- AI Denoise model (upstream HandlerDevelop.lua applyDenoise): the Enhance panel
 -- state and an Enhance filter in FilterList whose CompressedSettings change.
@@ -2707,8 +2707,8 @@ local function withVersion(major,minor,fn)
     local v=App.versionTable;App.versionTable=function()return {major=major,minor=minor}end
     local ok,e=pcall(fn);App.versionTable=v;assert(ok,e)
 end
-local EXPECT={people={'aiSelection','people'},luminance_range={'rangeMask','luminance'},color_range={'rangeMask','color'},depth_range={'rangeMask','depth'}}
-test('people and range masks use the documented createNewMask types and can be combined',function()
+local EXPECT={people={'aiSelection','people'}}
+test('people masks use the documented createNewMask type and can be combined',function()
     for t,want in pairs(EXPECT) do
         local r=call('create_mask',{photo_id=ref(),mask_type=t})
         local tool=r.mask.tools[1];assert(r.mask_id and tool.Type==want[1] and tool.Subtype==want[2],J.encode(r))
@@ -2717,30 +2717,37 @@ test('people and range masks use the documented createNewMask types and can be c
     local sub;controller.subtractFromCurrentMask=function(kind,subtype)sub={kind,subtype}end
     local saved=controller.getAllMasks
     controller.getAllMasks=function()local rows=saved();for _,row in ipairs(rows)do if row.ID==base.mask_id and sub then row.Tools[2]={ID='x',Type=sub[1],Subtype=sub[2]} end end;return rows end
-    local ok,e=pcall(call,'create_mask',{photo_id=ref(),mask_type='luminance_range',mask_id=base.mask_id,operation='subtract'})
+    local ok,e=pcall(call,'create_mask',{photo_id=ref(),mask_type='people',mask_id=base.mask_id,operation='subtract'})
     controller.getAllMasks=saved;controller.subtractFromCurrentMask=nil
-    assert(ok,e);assert(sub[1]=='rangeMask' and sub[2]=='luminance')
+    assert(ok,e);assert(sub[1]=='aiSelection' and sub[2]=='people')
 end)
-test('depth range without depth data and people on old Lightroom fail without success',function()
+test('people without people and people on old Lightroom fail without success',function()
     createEmpty=true
-    rejects(function()call('create_mask',{photo_id=ref(),mask_type='depth_range'})end,'MASK_CREATION_UNCONFIRMED')
+    local ok,e=pcall(call,'create_mask',{photo_id=ref(),mask_type='people'})
+    assert(not ok and tostring(e):find('found no people',1,true),tostring(e))
+    ok,e=pcall(call,'create_mask',{photo_id=ref(),mask_type='sky'})
+    assert(not ok and tostring(e):find('did not produce a mask',1,true),tostring(e))
     createEmpty=false
     withVersion(11,4,function()
         local ok,e=pcall(call,'create_mask',{photo_id=ref(3),mask_type='people'})
         assert(not ok and tostring(e):find('UNSUPPORTED_FEATURE',1,true) and active.target~=active.photosById[3],tostring(e))
     end)
-    rejects(function()call('create_mask',{photo_id=ref(),mask_type='color_range',geometry=radialGeometry()})end,'INVALID_ARGUMENT')
+    rejects(function()call('create_mask',{photo_id=ref(),mask_type='people',geometry=radialGeometry()})end,'INVALID_ARGUMENT')
     rejects(function()call('create_mask',{photo_id=ref(),mask_type='radial',geometry=radialGeometry(),mask_id='m',operation='add'})end,'INVALID_ARGUMENT')
 end)
 test('lens blur writes, confirms the saved settings and reports only changes',function()withVersion(13,3,function()
     local read=call('set_lens_blur',{photo_id=ref()})
     assert(read.lens_blur.active==false and read.lens_blur.amount==50 and read.changed==nil and #active.photosById[1].snapshots==0,J.encode(read))
+    -- Lens Blur never used: Lightroom reports no values; the state still says off.
+    local g=controller.getValue;controller.getValue=function(k)if k:match('^LensBlur') then return nil end;return g(k)end
+    local bare=call('set_lens_blur',{photo_id=ref()});controller.getValue=g
+    assert(bare.lens_blur and bare.lens_blur.active==false,J.encode(bare))
     local r=call('set_lens_blur',{photo_id=ref(),amount=70,focal_range={near=10,far=40},bokeh='Ring',cat_eye=20})
-    assert(r.active==true and r.lens_blur==nil and r.changed.amount==70 and r.changed.active==true and r.changed.bokeh=='Ring' and r.changed.focal_range.near==10 and r.changed.focal_range.far==40,J.encode(r))
+    assert(r.lens_blur.active==true and r.lens_blur.amount==nil and r.changed.amount==70 and r.changed.active==true and r.changed.bokeh=='Ring' and r.changed.focal_range.near==10 and r.changed.focal_range.far==40,J.encode(r))
     assert(r.changed.highlights_boost==nil and r.snapshot_name)
     local saved=active.photosById[1].settings.LensBlur;assert(saved.Active==true and saved.BlurAmount==70 and saved.FocalRange=='-70 10 40 120',J.encode(saved))
-    local same=call('set_lens_blur',{photo_id=ref(),amount=70});assert(next(same.changed)==nil and same.active==true,J.encode(same))
-    local off=call('set_lens_blur',{photo_id=ref(),active=false});assert(off.changed.active==false and off.active==false and active.photosById[1].settings.LensBlur.Active==false,J.encode(off))
+    local same=call('set_lens_blur',{photo_id=ref(),amount=70});assert(next(same.changed)==nil and same.lens_blur.active==true,J.encode(same))
+    local off=call('set_lens_blur',{photo_id=ref(),active=false});assert(off.changed.active==false and off.lens_blur.active==false and active.photosById[1].settings.LensBlur.Active==false,J.encode(off))
 end)end)
 test('lens blur rejects old Lightroom, old process versions, bad ranges and unsaved values',function()
     withVersion(13,2,function()rejects(function()call('set_lens_blur',{photo_id=ref(),amount=10})end,'UNSUPPORTED_FEATURE')end)

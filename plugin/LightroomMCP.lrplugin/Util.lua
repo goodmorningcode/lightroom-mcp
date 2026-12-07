@@ -99,13 +99,10 @@ function U.hoist(rows,nested)
 end
 -- Results omit nulls, empty lists and false defaults. Values inside these keys
 -- are data (Develop values, exact spot/geometry preconditions) and stay intact.
-U.OPAQUE={settings=true,changed=true,expected_settings=true,develop=true,develop_settings=true,edit_preferences=true,values=true,spot=true,expected_spot=true,
+U.OPAQUE={settings=true,changed=true,lens_blur=true,expected_settings=true,develop=true,develop_settings=true,edit_preferences=true,values=true,spot=true,expected_spot=true,
     geometry=true,expected_geometry=true,mask=true,ranges=true,differences=true,effects=true,lightroom_version=true,exif_raw=true}
--- A handler marks a result table whose false values and empty tables carry meaning.
-U.KEPT=setmetatable({},{__mode='k'})
-function U.keep(t)U.KEPT[t]=true;return t end
 function U.prune(v)
-    if type(v)~='table' or v==J.null or U.KEPT[v] then return v end
+    if type(v)~='table' or v==J.null then return v end
     if J.isArray(v) or v[1]~=nil then for _,x in ipairs(v) do U.prune(x) end;return v end
     for k,x in pairs(v) do
         if x==J.null or x==false or (J.isArray(x) and #x==0) then v[k]=nil

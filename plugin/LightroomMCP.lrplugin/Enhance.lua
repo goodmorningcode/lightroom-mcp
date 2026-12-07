@@ -44,7 +44,7 @@ function E.lensBlur(a,ctx)
     local f=a.focal_range
     local wants=f~=nil or a.bokeh~=nil
     for _,k in ipairs(SLIDERS) do wants=wants or a[k[1]]~=nil end
-    if not wants and a.active==nil then return {photo_ref=s.photo_ref,lens_blur=U.keep(before)} end
+    if not wants and a.active==nil then return {photo_ref=s.photo_ref,lens_blur=before} end
     U.check(not (wants and a.active==false),'INVALID_ARGUMENT','active=false cannot be combined with Lens Blur values')
     local function range(param,value,label)
         local ok,lo,hi=Tasks.pcall(s.call,'getRange',param)
@@ -78,7 +78,7 @@ function E.lensBlur(a,ctx)
     local after={active=on,focal_range=f and {near=f.near,far=f.far},bokeh=a.bokeh}
     for _,k in ipairs(SLIDERS) do after[k[1]]=a[k[1]] end
     for key,v in pairs(after) do if not U.equal(before[key],v) then changed[key]=v end end
-    return U.keep({photo_ref=s.photo_ref,active=on,changed=changed,snapshot_name=s.snapshot_name})
+    return {photo_ref=s.photo_ref,lens_blur={active=on},changed=changed,snapshot_name=s.snapshot_name or J.null}
 end
 -- Lightroom keeps Denoise as an "Enhance" filter in FilterList; its compressed
 -- settings change whenever Denoise is applied or its amount changes.
