@@ -36,7 +36,7 @@ pub fn validate(name: &str, args: &Value) -> Result<&'static Tool> {
             reference(v, args)?;
         }
     }
-    for key in ["photo_ids", "target_ids", "reference_ids"] {
+    for key in ["photo_ids", "target_ids"] {
         if let Some(a) = args[key].as_array() {
             for v in a {
                 reference(v, args)?;
@@ -243,7 +243,7 @@ pub fn schema(s: &Value, v: &Value, path: &str, depth: usize) -> Result<()> {
     }
     Ok(())
 }
-fn develop_keys() -> &'static serde_json::Map<String, Value> {
+pub(crate) fn develop_keys() -> &'static serde_json::Map<String, Value> {
     static KEYS: OnceLock<serde_json::Map<String, Value>> = OnceLock::new();
     KEYS.get_or_init(|| {
         let v: Value =
@@ -429,16 +429,6 @@ mod tests {
         assert!(validate("set_develop_settings", &a).is_err());
         let a = json!({"catalog_id":"c", "photo_id":"c:1","settings":{"Exposure2012":0.5}});
         assert!(validate("set_develop_settings", &a).is_ok());
-    }
-    #[test]
-    fn match_reference_checks_every_photo_reference() {
-        let ok =
-            json!({"catalog_id":"c","photo_ids":["c:1"],"reference_ids":["c:2"],"strength":40});
-        assert!(validate("match_reference", &ok).is_ok());
-        let other = json!({"catalog_id":"c","photo_ids":["c:1"],"reference_ids":["d:2"]});
-        assert!(validate("match_reference", &other).is_err());
-        let none = json!({"catalog_id":"c","photo_ids":["c:1"]});
-        assert!(validate("match_reference", &none).is_err());
     }
     #[test]
     fn canonical_photo_reference() {

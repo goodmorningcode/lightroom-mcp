@@ -3,6 +3,7 @@
 compile_error!("Supported companion targets are Windows and Unix.");
 pub mod analysis;
 pub mod bridge;
+pub mod color;
 pub mod comparison;
 pub mod config;
 pub mod contact_sheet;
@@ -12,7 +13,6 @@ pub mod decisions;
 pub mod imports;
 pub mod jobs;
 pub mod lifecycle;
-pub mod matching;
 pub mod mcp;
 pub mod preview_cache;
 pub mod rpc;

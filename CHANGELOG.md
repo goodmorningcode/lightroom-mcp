@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0 (December 2026)
+
+- Reference matching is now done by the assistant. Say "match the reference edit" (the whole edit, local adjustments included) or "match the reference color grade" (tone and color only). It matches the visible treatment from a screenshot, pasted image or catalog preview.
+- `analyze_photos` gained `include: ["color"]`, which adds tone percentiles, neutral color cast and hue-group numbers per photo, and `files`, which measures the same values from the pixels of up to 5 reference JPEGs in allowed folders.
+- `match_reference` is removed. It only nudged five global sliders by measuring previews, which could not reproduce a real edit.
+- There are now 64 tools (was 65).
+
 ## 1.2.0 (December 2026)
 
 - Reference matching with `match_reference`: name one to five reference photos (photos in the catalog, or JPEG files in a folder you have allowed) and up to 20 photos to bring toward their look. Everything is measured on your computer from Lightroom's previews; nothing is uploaded. Brightness and contrast come from the brightness profile of each photo, compared color group by color group and counting only the tones both photos share, so a sky that fills more of one frame is not read as a different look. Color cast and saturation are compared only for the color groups both photos show. It changes only Exposure, Contrast, Temperature, Tint, and Vibrance or Saturation, within fixed limits per match (exposure ±1 stop, contrast ±30, temperature ±15%, tint ±15, vibrance or saturation ±25), and reports when a limit was reached. The limits stay anchored to the photo's values before the first match, so running it again cannot push further.

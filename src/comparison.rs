@@ -77,7 +77,7 @@ fn uuid(s: &str) -> Result<&str> {
 fn arg<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
     v[key].as_str().with_context(|| format!("Missing {key}"))
 }
-pub(crate) fn hash(bytes: &[u8]) -> String {
+fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 fn lock(path: &Path, root: &Path) -> Result<File> {
@@ -251,7 +251,7 @@ async fn render(
     .await?
 }
 /// JPEG bytes of a preview reply after its provenance and size checks.
-pub(crate) fn reply_jpeg(v: &Value, fresh: bool) -> Result<Vec<u8>> {
+fn reply_jpeg(v: &Value, fresh: bool) -> Result<Vec<u8>> {
     let verified = v["source"] == "render" && v["freshness"] == "verified";
     let thumbnail =
         (v["source"] == "thumbnail" || v["source"] == "cache") && v["freshness"] == "unverified";
@@ -271,12 +271,7 @@ pub(crate) fn reply_jpeg(v: &Value, fresh: bool) -> Result<Vec<u8>> {
     Ok(STANDARD.decode(encoded)?)
 }
 /// The bridge limits every preview to the requested size before it gets here.
-pub(crate) fn check_dimensions(
-    image: &RgbImage,
-    size: u32,
-    width: &Value,
-    height: &Value,
-) -> Result<()> {
+fn check_dimensions(image: &RgbImage, size: u32, width: &Value, height: &Value) -> Result<()> {
     ensure!(
         image.width() <= size
             && image.height() <= size

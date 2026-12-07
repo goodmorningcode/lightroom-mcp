@@ -6906,7 +6906,7 @@
   },
   {
     "name": "analyze_photos",
-    "description": "Measure exposure, focus, near-duplicates and scene/edit groups for up to 200 photos without images; inspect one representative per group. Members get o, the exposure offset in stops to match the representative. detail=true returns full numbers.",
+    "description": "Use to cull a shoot unseen (sharp, duplicates, exposure), to batch-edit (groups with one representative each; members get o, the exposure offset in stops), to measure film scans, or to compare color numbers. Up to 200 photos; no images returned. detail=true gives full numbers. color only on request. files: measure tone and color from reference JPEG pixels.",
     "backend": "companion",
     "write": false,
     "inputSchema": {
@@ -6930,18 +6930,27 @@
               "exposure",
               "sharpness",
               "duplicates",
-              "scenes"
+              "scenes",
+              "color"
             ]
           },
-          "maxItems": 4
+          "maxItems": 5,
+          "description": "color: tone, cast and hue numbers. Only when asked."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 5,
+          "description": "Reference JPEGs in allowed folders for pixel-based tone and color measurements."
         },
         "detail": {
           "type": "boolean"
         }
       },
       "required": [
-        "catalog_id",
-        "photo_ids"
+        "catalog_id"
       ],
       "additionalProperties": false
     },
@@ -6972,104 +6981,16 @@
               "exposure",
               "sharpness",
               "duplicates",
-              "scenes"
+              "scenes",
+              "color"
             ]
           },
           "minItems": 1,
-          "maxItems": 4,
-          "uniqueItems": true
+          "maxItems": 5,
+          "uniqueItems": true,
+          "description": "color: tone, cast and hue numbers. Only when asked."
         },
-        "detail": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "catalog_id",
-        "photo_ids"
-      ],
-      "additionalProperties": false
-    },
-    "annotations": {
-      "readOnlyHint": true,
-      "destructiveHint": false
-    }
-  },
-  {
-    "name": "match_reference",
-    "description": "Match photos to reference photos or JPEGs (allowed roots), comparing colour classes both show; changes only Exposure, Contrast, Temperature/Tint and Vibrance/Saturation, capped, re-measuring up to 3 times. Best for similar scenes; review.",
-    "backend": "companion",
-    "write": true,
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "catalog_id": {
-          "type": "string"
-        },
-        "photo_ids": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "maxItems": 20
-        },
-        "reference_ids": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "maxItems": 5
-        },
-        "reference_files": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "maxItems": 5
-        },
-        "strength": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 100
-        },
-        "suggest_only": {
-          "type": "boolean"
-        },
-        "snapshot": {
-          "type": "boolean"
-        },
-        "expected_settings": {
-          "type": "object"
-        },
-        "detail": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "catalog_id",
-        "photo_ids"
-      ],
-      "additionalProperties": false
-    },
-    "validation": {
-      "type": "object",
-      "properties": {
-        "catalog_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 4096
-        },
-        "photo_ids": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 4096
-          },
-          "minItems": 1,
-          "maxItems": 20,
-          "uniqueItems": true
-        },
-        "reference_ids": {
+        "files": {
           "type": "array",
           "items": {
             "type": "string",
@@ -7078,59 +6999,33 @@
           },
           "minItems": 1,
           "maxItems": 5,
-          "uniqueItems": true
-        },
-        "reference_files": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 4096
-          },
-          "minItems": 1,
-          "maxItems": 5,
-          "uniqueItems": true
-        },
-        "strength": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 100
-        },
-        "suggest_only": {
-          "type": "boolean"
-        },
-        "snapshot": {
-          "type": "boolean"
-        },
-        "expected_settings": {
-          "type": "object",
-          "additionalProperties": true
+          "uniqueItems": true,
+          "description": "Reference JPEGs in allowed folders for pixel-based tone and color measurements."
         },
         "detail": {
           "type": "boolean"
         }
       },
       "required": [
-        "catalog_id",
-        "photo_ids"
+        "catalog_id"
       ],
       "additionalProperties": false,
       "anyOf": [
         {
           "required": [
-            "reference_ids"
+            "photo_ids"
           ]
         },
         {
           "required": [
-            "reference_files"
+            "files"
           ]
         }
       ]
     },
     "annotations": {
-      "readOnlyHint": false,
-      "destructiveHint": true
+      "readOnlyHint": true,
+      "destructiveHint": false
     }
   }
 ]

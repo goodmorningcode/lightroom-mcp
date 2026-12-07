@@ -12,7 +12,7 @@ Follow the connected tool schemas and the returned `edit_preferences`. Safety sn
 ## Reading state
 
 - `get_develop_settings(photo_ids)` (up to 100) returns a short summary plus the non-neutral values by default. That makes "which of these are already edited?" one cheap call. Retry only omitted or failed rows.
-- `analyze_photos` (up to 200) measures exposure and focus from 512-pixel previews, lists near-duplicates sharpest first, groups photos into scenes and edit groups with one representative each and the exposure offset (`o`, stops to add) of every other member, and flags already edited photos (`ed`). It returns no images; `detail: true` adds full numbers (mean, histogram, clipping).
+- `analyze_photos` (up to 200) measures exposure and focus from 512-pixel previews, lists near-duplicates sharpest first, groups photos into scenes and edit groups with one representative each and the exposure offset (`o`, stops to add) of every other member, and flags already edited photos (`ed`). It returns no images; `detail: true` adds full numbers (mean, histogram, clipping). `include: ["color"]` adds tone percentiles, neutral cast and hue groups (`col`); `files` returns the same colour measurements from the pixels of reference JPEGs in allowed folders.
 - Develop writes return only what changed, grouped. Reuse that readback; do not reread to confirm.
 
 ## Visual evidence

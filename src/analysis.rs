@@ -3,7 +3,7 @@
 //! pass over a fixed-size working image plus EXIF facts that arrive in the
 //! same plugin request as the thumbnails.
 use crate::{
-    config::private_dir,
+    config::{self, private_dir},
     contact_sheet::{PageArtifacts, checked_file, decode_profiled},
     jobs::Jobs,
 };
@@ -44,6 +44,7 @@ const GROUP_EV: f64 = 1.5;
 const GROUP_LUMA: f64 = 8.0;
 const GROUP_HIST: f64 = 30.0;
 const CHUNK: usize = 36;
+const COL_KEY: &str = "col: t tone percentiles 1/5/25/50/75/95/99 in curve units (0-255); c mean chroma; n neutrals dark/mid/light [share %, a, b] (a +magenta −green, b +yellow −blue); h red, orange, yellow, green, cyan, blue, purple [share %, L, chroma, hue°]; 0 = under 1%";
 
 fn slots() -> &'static Arc<tokio::sync::Semaphore> {
     static S: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
@@ -69,6 +70,8 @@ pub(crate) struct Metrics {
     /// the frame mean so that exposure brackets keep their signature.
     layout: [f64; SIG * SIG],
     chroma: [[f64; 2]; SIG * SIG],
+    /// Compact colour readout, only when asked for.
+    col: Option<Value>,
 }
 
 /// EXIF facts read by the plugin in the thumbnail request.
@@ -213,6 +216,7 @@ pub(crate) fn measure(pixels: &RgbImage) -> Metrics {
         hash: dhash(&luma, w, h),
         layout: sig.map(|c| c[0] / c[3].max(1.0) / frame * 100.0),
         chroma: sig.map(|c| [c[1], c[2]].map(|v| v / c[3].max(1.0) / frame * 100.0)),
+        col: None,
     }
 }
 
@@ -397,6 +401,7 @@ pub(crate) struct Want {
     sharpness: bool,
     duplicates: bool,
     scenes: bool,
+    color: bool,
     detail: bool,
 }
 
@@ -427,6 +432,11 @@ pub(crate) fn report(refs: &[Value], rows: &[Row], want: Want) -> Value {
                     if want.duplicates {
                         o.insert("dh".into(), json!(format!("{:016x}", m.hash)));
                     }
+                    if want.color
+                        && let Some(c) = &m.col
+                    {
+                        o.insert("col".into(), c.clone());
+                    }
                     if let Some(ev) = f.ev {
                         o.insert("ev".into(), json!(r1(ev)));
                     }
@@ -441,6 +451,11 @@ pub(crate) fn report(refs: &[Value], rows: &[Row], want: Want) -> Value {
                     if want.sharpness {
                         o.insert("s".into(), json!(rel(m.focus, max_focus).round() as u64));
                         o.insert("pk".into(), json!(rel(m.peak, max_peak).round() as u64));
+                    }
+                    if want.color
+                        && let Some(c) = &m.col
+                    {
+                        o.insert("col".into(), c.clone());
                     }
                     if f.edited {
                         o.insert("ed".into(), json!(true));
@@ -467,6 +482,9 @@ pub(crate) fn report(refs: &[Value], rows: &[Row], want: Want) -> Value {
         } else {
             "s/pk: focus of frame/sharpest region, 100 = best here"
         });
+    }
+    if want.color {
+        key.push(COL_KEY);
     }
     if want.detail {
         key.push("dh: difference hash; ev: EV100 from EXIF; st/err: preview not ready");
@@ -579,7 +597,13 @@ fn dup_groups(refs: &[Value], rows: &[Row]) -> Vec<Vec<Value>> {
         .collect()
 }
 
-fn measure_file(path: &Path, root: &Path, catalog: &Value, cell: &Value) -> Result<Metrics> {
+fn measure_file(
+    path: &Path,
+    root: &Path,
+    catalog: &Value,
+    cell: &Value,
+    color: bool,
+) -> Result<Metrics> {
     checked_file(path, root)?;
     ensure!(
         std::fs::metadata(path)?.len() <= crate::thumbnail::MAX_INPUT,
@@ -590,7 +614,70 @@ fn measure_file(path: &Path, root: &Path, catalog: &Value, cell: &Value) -> Resu
     if cell["source"] != "cache" {
         crate::thumbnail::save_async(root, catalog, cell, 512, bytes);
     }
-    Ok(measure(&pixels))
+    let mut m = measure(&pixels);
+    if color {
+        m.col = Some(crate::color::measure(&pixels).json());
+    }
+    Ok(m)
+}
+
+/// Decode a caller's reference JPEG. The path is already inside allowed roots.
+fn read_reference(path: &Path) -> Result<RgbImage> {
+    let shown = path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    let meta = std::fs::metadata(path).with_context(|| format!("REFERENCE_UNREADABLE: {shown}"))?;
+    ensure!(
+        meta.is_file(),
+        "REFERENCE_UNREADABLE: {shown} is not a file"
+    );
+    ensure!(
+        meta.len() <= crate::thumbnail::MAX_INPUT,
+        "REFERENCE_TOO_LARGE: {shown} exceeds 40 MiB"
+    );
+    let bytes = std::fs::read(path).with_context(|| format!("REFERENCE_UNREADABLE: {shown}"))?;
+    ensure!(
+        bytes.starts_with(&[0xFF, 0xD8, 0xFF]),
+        "REFERENCE_NOT_JPEG: {shown} is not a JPEG; export the reference as JPEG"
+    );
+    decode_profiled(&bytes)
+        .and_then(|(p, icc)| crate::contact_sheet::convert_profile(p, icc, true))
+        .with_context(|| format!("REFERENCE_UNREADABLE: {shown} could not be decoded as JPEG"))
+}
+
+fn reference_entry(path: &Path) -> Value {
+    let name = path
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    match read_reference(path) {
+        Err(e) => json!({"file": name, "err": format!("{e:#}")}),
+        Ok(image) => json!({"file": name, "col": crate::color::measure(&image).json()}),
+    }
+}
+
+async fn reference_files(jobs: &Jobs, files: &[Value]) -> Result<Vec<Value>> {
+    let mut tasks = Vec::with_capacity(files.len());
+    for f in files {
+        let raw = f.as_str().context("files must hold paths")?;
+        let name = Path::new(raw)
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        tasks.push(
+            match config::authorized_path(raw, &jobs.config.allowed_roots) {
+                Ok(path) => Ok(tokio::task::spawn_blocking(move || reference_entry(&path))),
+                Err(e) => Err(json!({"file": name, "err": format!("{e:#}")})),
+            },
+        );
+    }
+    let mut out = Vec::with_capacity(tasks.len());
+    for t in tasks {
+        out.push(match t {
+            Ok(task) => task.await?,
+            Err(v) => v,
+        });
+    }
+    Ok(out)
 }
 
 pub async fn analyze(jobs: &Jobs, args: Value) -> Result<Value> {
@@ -598,24 +685,33 @@ pub async fn analyze(jobs: &Jobs, args: Value) -> Result<Value> {
         .clone()
         .try_acquire_owned()
         .context("BUSY: a photo analysis is already running")?;
-    let refs = args["photo_ids"]
-        .as_array()
-        .context("photo_ids is required")?
-        .clone();
+    let files = match args["files"].as_array() {
+        Some(f) => {
+            ensure!((1..=5).contains(&f.len()), "files must hold 1..5 paths");
+            Some(reference_files(jobs, f).await?)
+        }
+        None => None,
+    };
+    let Some(refs) = args["photo_ids"].as_array().cloned() else {
+        let files = files.context("photo_ids is required")?;
+        return Ok(json!({"key": COL_KEY, "files": files}));
+    };
     ensure!(
         (1..=200).contains(&refs.len()),
         "photo_ids must hold 1..200 references"
     );
+    // Without include: the four photo measures; color only when named.
     let has = |k: &str| {
         args["include"]
             .as_array()
-            .is_none_or(|list| list.iter().any(|v| v == k))
+            .map_or(k != "color", |list| list.iter().any(|v| v == k))
     };
     let want = Want {
         exposure: has("exposure"),
         sharpness: has("sharpness"),
         duplicates: has("duplicates"),
         scenes: has("scenes"),
+        color: has("color"),
         detail: args["detail"] == true,
     };
     let root = jobs.paths.root.join("artifacts/contact-sheets");
@@ -681,6 +777,7 @@ pub async fn analyze(jobs: &Jobs, args: Value) -> Result<Value> {
                         &state,
                         &catalog,
                         cell,
+                        want.color,
                     )
                     .map(|m| (m, Facts::from_cell(&cell["facts"])))
                     .map_err(|e| e.to_string());
@@ -699,7 +796,17 @@ pub async fn analyze(jobs: &Jobs, args: Value) -> Result<Value> {
     }
     let _ = std::fs::remove_dir(&sheet);
     drop(permit);
-    Ok(tokio::task::spawn_blocking(move || report(&refs, &rows, want)).await?)
+    let mut out = tokio::task::spawn_blocking(move || report(&refs, &rows, want)).await?;
+    if let Some(files) = files {
+        if !want.color {
+            out["key"] = json!(format!(
+                "{}. {COL_KEY}",
+                out["key"].as_str().unwrap_or_default()
+            ));
+        }
+        out["files"] = json!(files);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -712,6 +819,7 @@ mod tests {
         sharpness: true,
         duplicates: true,
         scenes: true,
+        color: false,
         detail: false,
     };
 
@@ -950,6 +1058,87 @@ mod tests {
         // Unoptimised builds on shared CI runners are several times slower.
         if !cfg!(debug_assertions) {
             assert!(total.as_millis() < 250);
+        }
+    }
+
+    #[test]
+    fn color_only_when_asked() {
+        let mut m = measure(&scene(0, [0, 0, 0], 1.0));
+        m.col = Some(crate::color::measure(&scene(0, [0, 0, 0], 1.0)).json());
+        let rows: Vec<Row> = vec![Ok((m, facts(None, 0.01)))];
+        let ids = refs(1);
+        let plain = report(&ids, &rows, ALL);
+        assert!(!plain.to_string().contains("\"col\""));
+        for detail in [false, true] {
+            let out = report(
+                &ids,
+                &rows,
+                Want {
+                    color: true,
+                    detail,
+                    ..ALL
+                },
+            );
+            let row = &out["photos"][name(&ids[0])];
+            assert_eq!(row["col"]["t"].as_array().unwrap().len(), 7, "{out}");
+            assert!(out["key"].as_str().unwrap().contains("curve units (0-255)"));
+        }
+    }
+
+    #[test]
+    fn reference_files_are_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = dir.path().join("ref.jpg");
+        std::fs::write(&png, b"\x89PNG\r\n\x1a\n0000").unwrap();
+        let e = reference_entry(&png);
+        assert_eq!(e["file"], "ref.jpg");
+        assert!(
+            e["err"]
+                .as_str()
+                .unwrap()
+                .starts_with("REFERENCE_NOT_JPEG: ref.jpg"),
+            "{e}"
+        );
+        let broken = dir.path().join("broken.jpg");
+        std::fs::write(&broken, [0xFF, 0xD8, 0xFF, 0xE0, 0, 1, 2]).unwrap();
+        assert!(
+            read_reference(&broken)
+                .unwrap_err()
+                .to_string()
+                .starts_with("REFERENCE_UNREADABLE")
+        );
+        let good = dir.path().join("good.jpg");
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90)
+            .encode_image(&scene(0, [10, 0, -10], 1.0))
+            .unwrap();
+        std::fs::write(&good, &jpeg).unwrap();
+        let e = reference_entry(&good);
+        assert_eq!(e["file"], "good.jpg");
+        assert!(e["col"]["h"].is_array(), "{e}");
+        assert_eq!(e, json!({"file":"good.jpg", "col":e["col"]}));
+
+        // The same pixels must give the same response even with an edit recipe attached.
+        let xmp = b"http://ns.adobe.com/xap/1.0/\0<rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'><rdf:Description xmlns:crs='http://ns.adobe.com/camera-raw-settings/1.0/' crs:Exposure2012='+3.0'/></rdf:RDF>";
+        let mut segment = vec![0xff, 0xe1];
+        segment.extend_from_slice(&((xmp.len() + 2) as u16).to_be_bytes());
+        segment.extend_from_slice(xmp);
+        jpeg.splice(2..2, segment);
+        std::fs::write(&good, jpeg).unwrap();
+        assert_eq!(reference_entry(&good), e);
+        let elsewhere = dir.path().join("inside");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let err = config::authorized_path(good.to_str().unwrap(), &[elsewhere]).unwrap_err();
+        assert!(err.to_string().contains("outside allowed_roots"), "{err}");
+    }
+
+    /// Real-file check: LIGHTROOM_MCP_REFERENCE=/path/a.jpg[:/path/b.jpg] cargo test -- --ignored print_reference
+    #[test]
+    #[ignore]
+    fn print_reference() {
+        let paths = std::env::var("LIGHTROOM_MCP_REFERENCE").unwrap();
+        for p in paths.split(':') {
+            println!("{}", reference_entry(Path::new(p)));
         }
     }
 }
