@@ -22,18 +22,33 @@ That is all. Everything already in your Lightroom catalog works right away. Ther
 
 ## How it works
 
-- You ask your AI assistant what you want, in normal language.
-- The assistant works inside your open Lightroom Classic, on the photos you select or name.
-- It can look at your photos through the previews Lightroom already has, rate and sort them, and adjust the same sliders, curves and masks you would use yourself.
-- Every change is a normal, non-destructive Lightroom edit. You can see it in the History panel, change it and undo it.
-- It runs on your computer. There is no account and no open network port.
+Here is a shoot from start to finish, first by hand and then with Lightroom MCP. The assistant takes over the repetitive part, and you keep the creative decisions.
+
+| Step | By hand | With Lightroom MCP |
+| --- | --- | --- |
+| Choosing photos | You go through every frame and give stars or flags yourself. | You select the shoot and ask the assistant to rate it by your own rules. It looks at each photo, shows you a plan of the ratings, and applies it only after you have reviewed the plan. |
+| Editing | You edit one photo, sync the settings to the others, then correct each photo again because light and exposure differ. | You describe the look in words or give a reference photo from one of your earlier edits. The assistant looks at each photo and adjusts it individually with the same sliders, curves and masks you would use. |
+| Consistency across a series | You jump back and forth between photos and compare by eye. | You ask it to make the colors consistent. It can lay photos side by side in a contact sheet or a before/after comparison to check. |
+| Corrections | You go back into each photo. | You say what you want changed in words, for example "a bit warmer" or "less contrast on the portraits". |
+| Keywords, captions, collections, export | You type and click photo by photo. | It does this on request, for the photos you name. |
+
+You stay the editor and have the final say. Everything the assistant does is a normal, non-destructive Lightroom edit that you can see in the History panel, change and undo. Lightroom stays open, and you can step in at any time.
 
 ## What it can do
 
 ### Things you can ask
 
-- "Rate these photos using my rating.md, then color grade everything with 3 stars or more."
-- "Use these reference photos (pasted or linked) to color grade the wedding. The photos are selected in Lightroom."
+A whole shoot, with your own rules:
+
+1. "Rate these photos using my rating.md."
+2. "Color grade everything with 3 stars or more, following my editing-digital.md."
+3. "Use these reference photos (pasted or linked) to color grade the wedding. The photos are selected in Lightroom."
+4. "Match the look of this photo from my earlier edit."
+
+How to set this up is under [Recommended way to work](#recommended-way-to-work), and ready-to-copy example rule files are in [publishing-flow](https://github.com/goodmorningcode/publishing-flow).
+
+Single requests:
+
 - "Edit these naturally and keep the evening atmosphere."
 - "Give these a warm film look with restrained grain."
 - "Keep this color grade and soften the texture slightly."
@@ -59,32 +74,25 @@ Capabilities depend on Lightroom's plugin SDK. Color Grading wheels, B&W mix and
 
 ## Recommended way to work
 
-The assistant works best when it knows your taste. Keep a small folder of short text files with your own rules, and tell the assistant to use them. Typical files are:
+The assistant works best when it knows your taste. You write your taste down once in a few short text files, and it follows them every time.
 
-- `rating.md`: what each star means for you
-- `editing-digital.md` and `editing-film.md`: how you like your photos edited
-- `folder-structure.md`
-- `lightroom-collections.md`
-- `tagging.md`
-- `project-notes.md`
-
-Work in two passes:
-
-1. **Rate first.** Select the shoot and ask the assistant to rate it using your rating rules.
-2. **Then edit.** Ask it to edit the photos you kept, following your editing rules. Give it a reference photo from one of your own earlier edits for the look.
-
-Example requests:
-
-- "Rate these photos using my rating.md."
-- "Edit everything with 3 stars or more following my editing-digital.md."
-- "Match the look of this photo from my earlier edit." (attach the photo or link to it)
-- "Use these reference photos for the color grade of the wedding. The photos are selected in Lightroom."
-
-An example set of such files that you can copy and adapt is at [publishing-flow](https://github.com/goodmorningcode/publishing-flow).
+1. **Get the example files.** Download or copy the guides from [publishing-flow](https://github.com/goodmorningcode/publishing-flow) into a folder of your own. The files are:
+   - `rating.md`: what each star means for you
+   - `editing-digital.md` and `editing-film.md`: how you like your photos edited
+   - `folder-structure.md`: how your project folders are organized
+   - `lightroom-collections.md`: how your collections are organized
+   - `tagging.md`: which keywords you use
+   - `project-notes.md`: notes for each project
+2. **Make them yours.** Change the rules to match how you work. Start with `rating.md` and one editing file; the rest can wait.
+3. **Let your assistant read them.** In Claude Code or Codex, start the assistant in that folder. In Claude Desktop or ChatGPT, attach the files to the chat or add them to a project.
+4. **Rate first.** Select the shoot in Lightroom and ask: "Rate these photos using my rating.md." The assistant shows a plan of the ratings. They are applied only after you have reviewed it.
+5. **Then edit.** Ask: "Edit everything with 3 stars or more following my editing-digital.md." For a specific look, add a reference photo from one of your own earlier edits: "Match the look of this photo from my earlier edit." (attach the photo or link to it)
+6. **Review and correct.** Look through the photos in Lightroom. Change anything by hand, or say it in words: "a bit warmer", "less contrast on the portraits".
+7. **Finish.** Ask for keywords, captions, collections or an export when you need them.
 
 The optional skills in the `skills/` folder of this repository (also linked under [More](#more)) do a similar job for editing and photo selection.
 
-## How it compares
+## Comparison with similar plugins
 
 Lightroom MCP started as a fork of [Automaat/lightroom-mcp](https://github.com/Automaat/lightroom-mcp), and it keeps that project's design: a Lightroom plugin with a local server. Thank you to Automaat for the work this builds on. The facts below were checked on 7 December 2026 against the commits listed at the end of this section. The comparison is based on reading the other projects' code and documentation. The servers were not run side by side.
 
@@ -249,7 +257,7 @@ If the assistant cannot reach Lightroom, run:
 npx -y @arc-photo/lightroom-mcp@latest doctor
 ```
 
-## Technical notes
+## Technical notes & security
 
 For the curious, this is what happens under the hood.
 
@@ -261,6 +269,15 @@ AI assistant  <-- MCP -->  lightroom-mcp  <-- private folder -->  plugin inside 
 - **The plugin** runs inside Lightroom Classic and carries out each request through Lightroom's own plugin SDK. Every edit is a normal, non-destructive Lightroom edit that you can see, change and undo in the history.
 - The two exchange small files in a private folder that only your user account can read. Nothing listens on the network.
 - A background helper keeps long jobs such as exports running and records every result. An interrupted request can be checked instead of blindly repeated.
+
+### Security and privacy
+
+- It runs on your own computer. There is no account and nothing to sign up for.
+- No network port is opened. The two parts exchange small files in a private folder that only your user account can read.
+- Lightroom MCP itself uploads nothing. The previews the assistant looks at go to your AI assistant, the same way as an image you attach in a chat.
+- Edits are non-destructive. The assistant cannot delete photos from your catalog or your disk.
+- Ratings and flags are changed only after you have reviewed the plan.
+- Exports and imports work only in [folders you have allowed](#importing-from-your-hard-drive-exporting-to-your-own-folders). The assistant cannot add folders to that list itself.
 
 ## Troubleshooting
 

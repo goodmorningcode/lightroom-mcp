@@ -33,8 +33,8 @@ pub const PLUGIN_UPDATE: &str =
 const PLUGIN_CHECK: u64 = 10;
 /// Error code for a request Lightroom never claimed; the companion withdrew it, so it never ran.
 pub const NOT_CONNECTED: &str = "LIGHTROOM_NOT_CONNECTED";
-const NEVER_SEEN: &str = "Lightroom Classic is not connected. Open Lightroom Classic with a catalog; after installing, quit and reopen it once so the plugin loads.";
-const NOT_ANSWERING: &str = "Lightroom Classic is not answering. Make sure it is open and not showing a dialog, then try again.";
+const NEVER_SEEN: &str = "Lightroom Classic is not connected. Open Lightroom Classic with a catalog. After installing or updating, quit and reopen it once so the plugin loads.";
+const NOT_ANSWERING: &str = "Lightroom Classic is not answering. Make sure it is open, bring its window to the front and close any dialog, then try again.";
 /// The plug-in rewrites `lightroom.json` every 5 s; six missed beats allow for a
 /// throttled background Lightroom before an unclaimed request is withdrawn.
 const ALIVE: Duration = Duration::from_secs(30);
