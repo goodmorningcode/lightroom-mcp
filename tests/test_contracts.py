@@ -13,7 +13,7 @@ BY_NAME = {t['name']: t for t in TOOLS}
 
 
 def test_tool_count():
-    assert len(BY_NAME) == len(TOOLS) == 62
+    assert len(BY_NAME) == len(TOOLS) == 64
 
 
 def test_single_source_is_reproducible():
@@ -163,7 +163,13 @@ def test_resolver_is_read_only_and_does_not_allow_ambiguous_write_switch():
 
 
 @pytest.mark.parametrize('name,extra', [
-    ('create_mask', {'mask_type': 'people'}),
+    ('create_mask', {'mask_type': 'objects'}),
+    ('create_mask', {'mask_type': 'landscape'}),
+    ('set_lens_blur', {'amount': 101}),
+    ('set_lens_blur', {'bokeh': 'Star'}),
+    ('set_lens_blur', {'focal_range': {'near': 10}}),
+    ('apply_denoise', {'amount': 0}),
+    ('apply_denoise', {}),
     ('create_mask', {'mask_type': 'radial'}),
     ('create_mask', {'mask_type': 'linear', 'geometry': {'type': 'linear', 'center_x': .5, 'center_y': .5, 'angle': 90, 'feather': 0}}),
     ('create_mask', {'mask_type': 'radial', 'geometry': {'type': 'radial', 'center_x': .5, 'center_y': .5, 'angle': 0, 'width': .3, 'height': .3, 'feather': 101}}),

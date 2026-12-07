@@ -185,23 +185,52 @@ local function localState()
     local p=active.target;p.masks=p.masks or {};p.spots=p.spots or {};return p
 end
 function controller.goToMasking()localState()end
-function controller.stopTracking(isLocal)assert(isLocal);localState()end
+function controller.stopTracking(isLocal)
+    -- stopTracking(false) commits global controller edits (upstream Lens Blur use).
+    local p=localState();if not isLocal and p.blur then p.settings.LensBlur=p.blurSaved and copy(p.blurSaved) or p.settings.LensBlur end
+end
 function controller.selectTool(tool)assert(tool=='loupe');localState()end
 function controller.getAllMasks()
-    local result={};for id,m in pairs(localState().masks)do result[#result+1]={ID=id,Name='Test mask',Hidden=false,Tools={{ID='tool-'..id,Type='aiSelection',Subtype=m.kind,Inverted=m.inverted or false}}} end;return result
+    local result={};for id,m in pairs(localState().masks)do result[#result+1]={ID=id,Name='Test mask',Hidden=false,Tools={{ID='tool-'..id,Type=m.type or 'aiSelection',Subtype=m.kind,Inverted=m.inverted or false}}} end;return result
 end
 function controller.getSelectedMask()return selectedMask end
 function controller.selectMask(id)assert(localState().masks[id]);selectedMask=id end
-function controller.getValue(key)return localState().masks[selectedMask].values[key] or 0 end
-function controller.getRange(key)if key=='local_Exposure' then return -4,4 end;return -100,100 end
+-- Lens Blur model (upstream HandlerLensBlur.lua): controller parameters map to
+-- keys of getDevelopSettings().LensBlur once stopTracking(false) commits them.
+local BLUR_STORED={LensBlurActive='Active',LensBlurAmount='BlurAmount',LensBlurCatEye='CatEyeAmount',LensBlurHighlightsBoost='HighlightsBoost',LensBlurFocalRange='FocalRange'}
+local function blur()local p=localState();p.blur=p.blur or {LensBlurActive=false,LensBlurAmount=50,LensBlurCatEye=0,LensBlurHighlightsBoost=0,LensBlurFocalRange='-80 0 20 100',bokeh='Circle'};return p.blur,p end
+function controller.getProcessVersion()return localState().processVersion or 'Version 6' end
+function controller.getSelectedLensBlurBokeh()return blur().bokeh end
+function controller.setLensBlurBokeh(b)local s,p=blur();if p.blurIgnores then return end;s.bokeh=b end
+function controller.getValue(key)
+    if BLUR_STORED[key] then return blur()[key] end
+    return localState().masks[selectedMask].values[key] or 0
+end
+function controller.getRange(key)if key=='local_Exposure' then return -4,4 end;if BLUR_STORED[key] then return 0,100 end;return -100,100 end
 function controller.setValue(key,value)
+    if BLUR_STORED[key] then
+        local s,p=blur();if p.blurIgnores then return end;s[key]=value
+        p.blurSaved=p.blurSaved or {};for k,v in pairs(BLUR_STORED) do p.blurSaved[v]=s[k] end;return
+    end
     localState().masks[selectedMask].values[key]=value
     if controllerHook then controllerHook()end
 end
 function controller.createNewMask(kind,subtype)
-    assert(kind=='aiSelection');if createEmpty then return end
-    local p=localState();selectedMask=uuid();p.masks[selectedMask]={kind=subtype,values={}}
+    -- Documented maskType/maskSubtype pairs (SDK 11, people since SDK 12).
+    local valid={aiSelection={subject=1,sky=1,background=1,people=1},rangeMask={color=1,luminance=1,depth=1}}
+    assert(valid[kind] and valid[kind][subtype],'undocumented mask type');if createEmpty then return end
+    local p=localState();selectedMask=uuid();p.masks[selectedMask]={kind=subtype,type=kind,values={}}
 end
+-- AI Denoise model (upstream HandlerDevelop.lua applyDenoise): the Enhance panel
+-- state and an Enhance filter in FilterList whose CompressedSettings change.
+function controller.getEnhancePanelState()local p=localState();return copy(p.enhance or {denoiseEnabled=true,denoiseState=false,denoiseAmount=50})end
+local function enhance(amount)
+    local p=localState();if p.enhanceIgnores then return end
+    p.enhance={denoiseEnabled=true,denoiseState=true,denoiseAmount=amount}
+    p.settings.FilterList={Filters={{Name='Enhance',CompressedSettings='denoise-'..amount}}}
+end
+function controller.setEnhance(kind,on,amount)assert(kind=='denoise' and on==true);enhance(amount)end
+function controller.changeDenoiseAmount(amount)assert(localState().enhance.denoiseState);enhance(amount)end
 function controller.deleteMask(id)localState().masks[id]=nil;selectedMask=nil end
 function controller.invertMask(id)local m=localState().masks[id];m.inverted=not m.inverted;return true end
 function controller.goToRemove()localState()end
@@ -2673,6 +2702,83 @@ test('adding an AI component survives a transient mask list and keeps every mask
     end)
     controller.getAllMasks=saved;controller.subtractFromCurrentMask=nil
     assert(ok,e)
+end)
+test('people and range masks use the documented createNewMask types and can be combined',function()
+    for _,t in ipairs({'people','luminance_range','color_range','depth_range'}) do
+        local r=call('create_mask',{photo_id=ref(),mask_type=t})
+        local tool=r.mask.tools[1];assert(r.mask_id and tool.Subtype==({people='people',luminance_range='luminance',color_range='color',depth_range='depth'})[t],J.encode(r))
+        assert(tool.Type==(t=='people' and 'aiSelection' or 'rangeMask'))
+    end
+    local base=call('create_mask',{photo_id=ref(),mask_type='subject'})
+    local sub;controller.subtractFromCurrentMask=function(kind,subtype)sub={kind,subtype};active.target.masks[selectedMask].kind2=subtype end
+    local saved=controller.getAllMasks
+    controller.getAllMasks=function()local rows=saved();for _,row in ipairs(rows)do if row.ID==base.mask_id and sub then row.Tools[2]={ID='x',Type=sub[1],Subtype=sub[2]} end end;return rows end
+    local ok,e=pcall(call,'create_mask',{photo_id=ref(),mask_type='luminance_range',mask_id=base.mask_id,operation='subtract'})
+    controller.getAllMasks=saved;controller.subtractFromCurrentMask=nil
+    assert(ok,e);assert(sub[1]=='rangeMask' and sub[2]=='luminance')
+end)
+test('depth range without depth data and people on old Lightroom fail without success',function()
+    createEmpty=true
+    rejects(function()call('create_mask',{photo_id=ref(),mask_type='depth_range'})end,'MASK_CREATION_UNCONFIRMED')
+    createEmpty=false
+    local v=App.versionTable;App.versionTable=function()return {major=11,minor=4}end
+    local ok,e=pcall(call,'create_mask',{photo_id=ref(3),mask_type='people'});App.versionTable=v
+    assert(not ok and tostring(e):find('UNSUPPORTED_FEATURE',1,true) and active.target~=active.photosById[3],tostring(e))
+    rejects(function()call('create_mask',{photo_id=ref(),mask_type='color_range',geometry=radialGeometry()})end,'INVALID_ARGUMENT')
+    rejects(function()call('create_mask',{photo_id=ref(),mask_type='radial',geometry=radialGeometry(),mask_id='m',operation='add'})end,'INVALID_ARGUMENT')
+end)
+test('lens blur writes, confirms the saved settings and reports only changes',function()
+    local v=App.versionTable;App.versionTable=function()return {major=13,minor=3}end
+    local ok,e=pcall(function()
+        local read=call('set_lens_blur',{photo_id=ref()})
+        assert(read.lens_blur.active==false and read.lens_blur.amount==50 and next(read.changed or {})==nil and #active.photosById[1].snapshots==0,J.encode(read))
+        local r=call('set_lens_blur',{photo_id=ref(),amount=70,focal_range={near=10,far=40},bokeh='Ring',cat_eye=20})
+        assert(r.lens_blur.active and r.changed.amount==70 and r.changed.active==true and r.changed.bokeh=='Ring' and r.changed.focal_range.near==10,J.encode(r))
+        assert(r.changed.highlights_boost==nil and r.snapshot_name)
+        local saved=active.photosById[1].settings.LensBlur;assert(saved.Active==true and saved.BlurAmount==70 and saved.FocalRange=='-70 10 40 120',J.encode(saved))
+        local same=call('set_lens_blur',{photo_id=ref(),amount=70});assert(next(same.changed or {})==nil,J.encode(same))
+        local off=call('set_lens_blur',{photo_id=ref(),active=false});assert(off.changed.active==false and active.photosById[1].settings.LensBlur.Active==false)
+    end)
+    App.versionTable=v;assert(ok,e)
+end)
+test('lens blur rejects old Lightroom, old process versions, bad ranges and unsaved values',function()
+    local v=App.versionTable;App.versionTable=function()return {major=13,minor=2}end
+    rejects(function()call('set_lens_blur',{photo_id=ref(),amount=10})end,'UNSUPPORTED_FEATURE')
+    App.versionTable=function()return {major=14,minor=0}end
+    local p=active.photosById[1];p.processVersion='Version 2'
+    rejects(function()call('set_lens_blur',{photo_id=ref(),amount=10})end,'UNSUPPORTED_PROCESS_VERSION')
+    p.processVersion=nil
+    local range=controller.getRange;controller.getRange=function(k)if k=='LensBlurAmount' then return 0,60 end;return range(k)end
+    rejects(function()call('set_lens_blur',{photo_id=ref(),amount=70})end,'INVALID_ARGUMENT');controller.getRange=range
+    rejects(function()call('set_lens_blur',{photo_id=ref(),amount=10,active=false})end,'INVALID_ARGUMENT')
+    rejects(function()call('set_lens_blur',{photo_id=ref(),focal_range={near=50,far=10}})end,'INVALID_ARGUMENT')
+    assert(p.settings.LensBlur==nil and #p.snapshots==0)
+    -- Lightroom ignores the request (no depth support): never reported as success.
+    p.blurIgnores=true
+    rejects(function()call('set_lens_blur',{photo_id=ref(),amount=10})end,'LENS_BLUR_UNCONFIRMED')
+    p.blurIgnores=nil;p.blur=nil
+    rejects(function()call('set_lens_blur',{photo_id=ref(),expected_settings={Exposure2012=3},amount=10})end,'STALE_EDIT')
+    local old=controller.setLensBlurBokeh;controller.setLensBlurBokeh=nil
+    rejects(function()call('set_lens_blur',{photo_id=ref(),bokeh='Ring'})end,'UNSUPPORTED_FEATURE');controller.setLensBlurBokeh=old
+    App.versionTable=v
+end)
+test('AI denoise applies, changes amount, keeps equal amounts and fails honestly',function()
+    rejects(function()call('apply_denoise',{photo_id=ref(),amount=40})end,'UNSUPPORTED_FEATURE')
+    local v=App.versionTable;App.versionTable=function()return {major=15,minor=0}end
+    local ok,e=pcall(function()
+        local p=active.photosById[1]
+        local r=call('apply_denoise',{photo_id=ref(),amount=40})
+        assert(r.changed.amount==40 and r.denoise.previous_amount==nil and r.snapshot_name and p.settings.FilterList.Filters[1].Name=='Enhance',J.encode(r))
+        local same=call('apply_denoise',{photo_id=ref(),amount=40});assert(next(same.changed or {})==nil and #p.snapshots==1,J.encode(same))
+        local more=call('apply_denoise',{photo_id=ref(),amount=60});assert(more.changed.amount==60 and more.denoise.previous_amount==40,J.encode(more))
+        local q=active.photosById[3];q.enhance={denoiseEnabled=false}
+        rejects(function()call('apply_denoise',{photo_id=ref(3),amount=40})end,'DENOISE_UNAVAILABLE')
+        q.enhance=nil;q.enhanceIgnores=true
+        rejects(function()call('apply_denoise',{photo_id=ref(3),amount=40})end,'DENOISE_UNCONFIRMED')
+        assert(q.settings.FilterList==nil)
+        local _,res=X.prepare('apply_denoise',args({photo_id=ref(),amount=10}));assert(res.ui)
+    end)
+    App.versionTable=v;assert(ok,e)
 end)
 print(string.format('\nLua SDK-model tests: %d passed',passed))
 

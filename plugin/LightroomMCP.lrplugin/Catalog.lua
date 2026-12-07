@@ -207,7 +207,7 @@ function C.status()
     return {catalog_id=id,catalog_path=c:getPath(),plugin_version=U.VERSION,lightroom_version=U.clone(version),transport='private-file-mailbox',
         edit_preferences=require('EditPreferences').status(),
         connection={state=worker.status or 'starting',active_requests=worker.activeCount or 0,recovery_required=worker.recoveryRequired or false,operations=U.clone(worker.operations or J.array())},
-        capabilities={global_develop=true,point_curves=true,preset_checkpoints=true,snapshots=true,previews=true,individual_mask_editing=require('Masks').supported(),
+        capabilities={global_develop=true,point_curves=true,preset_checkpoints=true,snapshots=true,previews=true,individual_mask_editing=require('Masks').supported(),lens_blur=require('Enhance').lensBlurSupported(),ai_denoise=require('Enhance').denoiseSupported(),
             cleanup_spot_editing=require('Cleanup').supported(),red_eye_tool=require('DevelopContext').supported({'goToEyeCorrection'}),
             automatic_red_eye=false,virtual_copy_creation=true,cloud_lightroom=false}}
 end

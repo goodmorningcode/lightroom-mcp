@@ -92,7 +92,7 @@ function U.hoist(rows,nested)
 end
 -- Results omit nulls, empty lists and false defaults. Values inside these keys
 -- are data (Develop values, exact spot/geometry preconditions) and stay intact.
-U.OPAQUE={settings=true,changed=true,expected_settings=true,develop=true,develop_settings=true,edit_preferences=true,values=true,spot=true,expected_spot=true,
+U.OPAQUE={settings=true,changed=true,lens_blur=true,expected_settings=true,develop=true,develop_settings=true,edit_preferences=true,values=true,spot=true,expected_spot=true,
     geometry=true,expected_geometry=true,mask=true,ranges=true,differences=true,effects=true,lightroom_version=true,exif_raw=true}
 function U.prune(v)
     if type(v)~='table' or v==J.null then return v end

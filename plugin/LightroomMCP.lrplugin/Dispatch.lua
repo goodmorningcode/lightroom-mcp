@@ -32,7 +32,7 @@ local handlers={
     set_mask_geometry=Masks.geometry,set_mask_settings=Masks.set,delete_mask=Masks.delete,invert_mask=Masks.invert,
     open_cleanup_tool=Cleanup.open,list_cleanup_spots=Cleanup.list,get_cleanup_spot=Cleanup.get,
     edit_cleanup_spot=Cleanup.edit,delete_cleanup_spot=Cleanup.delete,
-    list_folders=L.folders,create_virtual_copy=require('VirtualCopies').create,
+    list_folders=L.folders,set_lens_blur=require('Enhance').lensBlur,apply_denoise=require('Enhance').denoise,create_virtual_copy=require('VirtualCopies').create,
 }
 -- Internal renderer is never included in MCP discovery or accepted via the public Rust tool router.
 for _,t in ipairs(contracts) do if t.name=='export_photos' then
@@ -74,7 +74,7 @@ handlers._benchmark_after_edit=require('Benchmark').afterEdit
 local photoOnly={set_develop_settings=true,copy_develop_settings=true,apply_develop_preset=true,
     create_snapshot=true,apply_snapshot=true,delete_snapshot=true,apply_auto_adjustments=true,set_rating=true,set_flag=true,set_color_label=true,set_metadata=true,set_gps=true,set_location=true,_render_photo=true,_apply_decisions=true}
 handlers.apply_look=require('Looks').apply;photoOnly.apply_look=true
-local developUI={list_masks=true,get_mask_settings=true,create_mask=true,set_mask_geometry=true,set_mask_settings=true,delete_mask=true,invert_mask=true,
+local developUI={list_masks=true,get_mask_settings=true,create_mask=true,set_mask_geometry=true,set_mask_settings=true,delete_mask=true,invert_mask=true,set_lens_blur=true,apply_denoise=true,
     open_cleanup_tool=true,list_cleanup_spots=true,get_cleanup_spot=true,edit_cleanup_spot=true,delete_cleanup_spot=true}
 -- Resolve aliases to immutable catalog identities before scheduling. Two clients
 -- using a filename and numeric ID for the same photo must share the same lock.
