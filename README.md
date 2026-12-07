@@ -63,7 +63,7 @@ Single requests:
 
 The ten built-in looks are clean soft, muted film, warm bright, cool cinematic, soft pastel, flat light contrast, matte fade, moody dark, graphic black and white, and grainy black and white.
 
-Capabilities depend on Lightroom's plugin SDK. Color Grading wheels, B&W mix and Calibration are available as typed Develop settings; Point Color is not available. Brush, object and landscape masks are not available. Lens Blur needs Lightroom Classic 13.3 or newer, and AI Denoise needs Lightroom Classic 15 or newer.
+Capabilities depend on Lightroom's plugin SDK. Color Grading wheels, B&W mix and Calibration are available as typed Develop settings; Point Color is not available. Brush, object, landscape and range masks are not available. Lens Blur needs Lightroom Classic 13.3 or newer, and AI Denoise needs Lightroom Classic 15 or newer.
 
 ### Features at a glance
 
@@ -71,7 +71,7 @@ Capabilities depend on Lightroom's plugin SDK. Color Grading wheels, B&W mix and
 | --- | --- |
 | Find and inspect | Search, explicit selection, metadata, Develop settings, previews, contact sheets |
 | Edit and reuse | Global tone/color controls, Color Grading, B&W mix, Calibration, lens corrections, master/RGB curves, Auto tone/white balance, built-in looks with adjustable strength, presets, scoped setting copies, snapshots (create, list, restore, delete), before/after comparisons, reference matching, Lens Blur, AI Denoise |
-| Local corrections | Subject, sky, background, people, luminance/color/depth range, radial and linear masks with their geometry and adjustments, existing cleanup corrections; red-eye opens Lightroom's manual tool |
+| Local corrections | Subject, sky, background, people, radial and linear masks with their geometry and adjustments, existing cleanup corrections; red-eye opens Lightroom's manual tool |
 | Organize | Reviewed ratings/flags, color labels, keywords, IPTC/GPS, collections and empty collection-set removal |
 | Deliver | Local imports, metadata export, durable export jobs and progress |
 
@@ -102,10 +102,10 @@ Lightroom MCP lets your AI assistant work inside your own Lightroom Classic cata
 ### Why photographers pick Lightroom MCP
 
 - **Longer sessions before the assistant runs out of room.** Answers are compact. The Develop settings of eight photos come back in about 1 KB, where Automaat, noopz, varunkumar and aslanoov send back every value in their key lists. Less text per answer leaves more room for your photos and your instructions.
-- **A full toolbox, switched on from the start.** All 65 tools fit in about 45 KB. Automaat's full list is about 103 KB by its own test, and its smaller default list leaves the Develop and mask tools off until you turn them on with a setting. Version 1.1.0 adds Lens Blur, AI Denoise, and people and range masks (luminance, color, depth), alongside subject, sky, background, radial and linear masks.
+- **A full toolbox, switched on from the start.** All 65 tools fit in about 45 KB. Automaat's full list is about 103 KB by its own test, and its smaller default list leaves the Develop and mask tools off until you turn them on with a setting. Version 1.1.0 adds Lens Blur, AI Denoise, and people masks, alongside subject, sky, background, radial and linear masks.
 - **Real color work, with each setting range-checked.** You get 125 typed Develop settings, each checked against its valid range, including Color Grading, B&W mix and Calibration. Automaat's global settings do not cover Color Grading, B&W mix or Calibration, and its global ranges are not checked.
 - **Whole shoots in one call.** Edit up to 1000 photos in one call, with different values for each photo. Automaat's develop settings batch takes up to 100 photos per call.
-- **Match your own look, or start from a built-in one.** Give the assistant a reference photo, such as one of your earlier edits, and it measures the reference and brings the selected photos toward it. That is new in 1.1.0. You can also pick one of ten built-in looks, each with adjustable strength, as a starting point.
+- **Match your own look, or start from a built-in one.** Give the assistant a reference photo, such as one of your earlier edits, and it brings the selected photos toward its look. It compares like with like, so sky is matched with sky and skin with skin, and it nudges exposure, contrast, white balance, tint and vibrance or saturation within fixed limits. When a photo has too little in common with the reference, it leaves that photo alone. That is new in 1.1.0. You can also pick one of ten built-in looks, each with adjustable strength, as a starting point.
 - **You stay in control.** Ratings and flags are applied only after you have reviewed the plan. Contact sheets and before-and-after comparisons show what changed.
 - **Private by design.** There is no account and no open network port. Lightroom MCP and its plugin exchange small files in a private folder that only your user account can read. Automaat opens two localhost ports, and ToneRelay runs a local web server on port 17777. varunkumar also uses files and has no port.
 - **A simple start.** Use one download for Claude Desktop, or one command for Claude Code.

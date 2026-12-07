@@ -516,19 +516,20 @@ mod tests {
     #[tokio::test]
     async fn a_request_claimed_before_the_limit_keeps_waiting() {
         let (_temp, paths) = spool();
-        let bridge = Bridge::new(paths.clone(), 50).with_claim_limit(Duration::from_millis(300));
+        // Wide margins: a loaded CI machine can stall a thread for a few hundred milliseconds.
+        let bridge = Bridge::new(paths.clone(), 50).with_claim_limit(Duration::from_millis(1500));
         let id = uuid::Uuid::new_v4().to_string();
         let plugin = {
             let (paths, id) = (paths.clone(), id.clone());
             std::thread::spawn(move || {
                 let name = format!("{id}.json");
-                std::thread::sleep(Duration::from_millis(250));
+                std::thread::sleep(Duration::from_millis(150));
                 std::fs::rename(
                     paths.spool("requests").join(&name),
                     paths.spool("running").join(&name),
                 )
                 .unwrap();
-                std::thread::sleep(Duration::from_millis(500));
+                std::thread::sleep(Duration::from_millis(1700));
                 atomic_json(
                     &paths.spool("responses").join(&name),
                     &json!({"version":1,"id":id,"ok":true,"result":{"done":true}}),
