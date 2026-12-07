@@ -1,8 +1,11 @@
 //! Reference colour matching. Previews of the references and targets are
-//! measured locally in Oklab (from sRGB); targets are moved toward the
-//! reference with global Develop controls only, in a short closed loop that
-//! re-measures after every write and never keeps a step that measured worse.
-//! No image leaves the companion.
+//! measured locally in Oklab (from sRGB) per colour class, so that like is
+//! compared with like whatever the framing; a weighted fit over the classes
+//! both images share says how the target must change (exposure, contrast,
+//! cast, saturation). Targets move with a few global Develop sliders in a
+//! short closed loop that re-measures after every write, caps the total
+//! change and never keeps a step that measured worse. No image leaves the
+//! companion.
 use crate::{comparison, config, contact_sheet, jobs::Jobs};
 use anyhow::{Context, Result, bail, ensure};
 use image::RgbImage;
@@ -25,14 +28,29 @@ const EDGE: u32 = 256;
 const PREVIEW: u32 = EDGE;
 /// Concurrent first-preview fetches; the plugin itself queues at most five thumbnails.
 const PREFETCH: usize = 4;
-/// Back-off between re-fetches when a preview's bytes did not change after a write:
+/// Back-off between re-fetches when a preview after a write shows no response:
 /// at most 2.25 s of waiting per write.
 const STALE_WAIT_MS: [u64; 4] = [150, 300, 600, 1200];
-/// Mean-shift bandwidth for colour balance, Oklab x100 units.
-const SIGMA: f64 = 4.0;
 /// Temperature below this is the relative scale of rendered files, at or above it
 /// Kelvin (raw). Same cutoff as the plugin's validator (Validate.lua, INVALID_WHITE_BALANCE).
 const KELVIN_MIN: f64 = 1000.0;
+/// Colour classes: near-neutral pixels (chroma below NEUTRAL_C) in three
+/// lightness zones, chromatic pixels in seven Oklab hue bins. Bin edges in
+/// degrees: red/pink 345-40, orange (skin, warm rock, sand) 40-85, yellow
+/// 85-125, green (foliage) 125-175, cyan 175-230, blue (sky, water) 230-290,
+/// purple/magenta 290-345.
+const CLASSES: usize = 10;
+const NEUTRAL: usize = 3;
+const NEUTRAL_C: f32 = 5.0;
+const ZONES: [f32; 2] = [35.0, 70.0];
+const HUE_EDGES: [f32; 7] = [40.0, 85.0, 125.0, 175.0, 230.0, 290.0, 345.0];
+/// A class takes part when it holds at least this share of both images.
+const MIN_SHARE: f64 = 0.03;
+/// Below this coverage (sum of matched weights) the images show different
+/// things; a match would be guesswork and nothing is written.
+const MIN_COVERAGE: f64 = 0.35;
+/// Contrast is fitted only over this lightness span with at least three classes.
+const MIN_SPAN: f64 = 25.0;
 
 fn slots() -> &'static Arc<tokio::sync::Semaphore> {
     static S: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
@@ -45,42 +63,20 @@ fn r1(v: f64) -> f64 {
 fn len(v: [f64; 2]) -> f64 {
     v[0].hypot(v[1])
 }
-fn add(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
-    [a[0] + b[0], a[1] + b[1]]
-}
-fn sub(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
-    [a[0] - b[0], a[1] - b[1]]
+
+/// One colour class: share of the colour-valid pixels, mean lightness, mean
+/// (a, b) and mean chroma, all Oklab x100.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Class {
+    share: f64,
+    l: f64,
+    ab: [f64; 2],
+    c: f64,
 }
 
-/// Robust picture statistics; every value in Oklab x100 (L 0..100).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Stats {
-    /// Lightness percentiles 5, 25, 50, 75, 95.
-    l: [f64; 5],
-    /// Mean chroma with the most saturated 2% trimmed.
-    c: f64,
-    /// Colour balance: mean-shift mode of (a, b) started at neutral.
-    wb: [f64; 2],
-    /// Balance of the darkest and brightest quarters, relative to `wb`.
-    tint: [[f64; 2]; 2],
-    /// Percent of colour-valid pixels within 5 units of `wb`.
-    neutral: f64,
-    /// Chroma-weighted hue histogram (6 bins, sums to 1): the content signature.
-    hue: [f64; 6],
-}
-
-impl Stats {
-    /// What each plain slider drives, in slider order: median lightness,
-    /// p95-p5 spread, b (blue-yellow), a (green-magenta), chroma.
-    fn metrics(&self) -> [f64; 5] {
-        [
-            self.l[2],
-            self.l[4] - self.l[0],
-            self.wb[1],
-            self.wb[0],
-            self.c,
-        ]
-    }
+    cls: [Class; CLASSES],
 }
 
 fn srgb_lut() -> &'static [f64; 256] {
@@ -109,57 +105,15 @@ pub(crate) fn oklab(r: f64, g: f64, b: f64) -> [f64; 3] {
     ]
 }
 
-/// Oklab to linear sRGB.
-pub(crate) fn linear(lab: [f64; 3]) -> [f64; 3] {
-    let [l, a, b] = lab;
-    let l_ = (l + 0.396_337_777_4 * a + 0.215_803_757_3 * b).powi(3);
-    let m_ = (l - 0.105_561_345_8 * a - 0.063_854_172_8 * b).powi(3);
-    let s_ = (l - 0.089_484_177_5 * a - 1.291_485_548 * b).powi(3);
-    [
-        4.076_741_662_1 * l_ - 3.307_711_591_3 * m_ + 0.230_969_929_2 * s_,
-        -1.268_438_004_6 * l_ + 2.609_757_401_1 * m_ - 0.341_319_396_5 * s_,
-        -0.004_196_086_3 * l_ - 0.703_418_614_7 * m_ + 1.707_614_701 * s_,
-    ]
-}
-
-/// Lightroom Color Grading hue (HSV hue of the sRGB colour, degrees) of an Oklab direction.
-pub(crate) fn grading_hue(d: [f64; 2]) -> f64 {
-    let n = len(d).max(1e-9);
-    let rgb = linear([0.65, d[0] / n * 0.08, d[1] / n * 0.08]).map(|c| c.clamp(0.0, 1.0));
-    let max = rgb.iter().cloned().fold(0.0, f64::max);
-    let min = rgb.iter().cloned().fold(1.0, f64::min);
-    let delta = (max - min).max(1e-9);
-    let h = if max == rgb[0] {
-        60.0 * ((rgb[1] - rgb[2]) / delta)
-    } else if max == rgb[1] {
-        60.0 * ((rgb[2] - rgb[0]) / delta + 2.0)
-    } else {
-        60.0 * ((rgb[0] - rgb[1]) / delta + 4.0)
-    };
-    h.rem_euclid(360.0)
-}
-
-/// Mean shift in the (a, b) plane from `start` with a Gaussian kernel: finds the
-/// nearest dense colour cluster, which for a near-neutral start is the grey
-/// world of the scene, not the average of its saturated subjects.
-fn mean_shift(points: &[[f32; 2]], start: [f64; 2]) -> [f64; 2] {
-    let mut c = start;
-    for _ in 0..6 {
-        let (mut sa, mut sb, mut sw) = (0.0, 0.0, 0.0);
-        for p in points {
-            let p = [f64::from(p[0]), f64::from(p[1])];
-            let d = sub(p, c);
-            let w = (-(d[0] * d[0] + d[1] * d[1]) / (2.0 * SIGMA * SIGMA)).exp();
-            sa += w * p[0];
-            sb += w * p[1];
-            sw += w;
-        }
-        if sw < 1e-6 * points.len().max(1) as f64 {
-            break;
-        }
-        c = [sa / sw, sb / sw];
+pub(crate) fn class_of(l: f32, a: f32, b: f32) -> usize {
+    if a.hypot(b) < NEUTRAL_C {
+        return ZONES.iter().position(|&z| l < z).unwrap_or(2);
     }
-    c
+    let h = b.atan2(a).to_degrees().rem_euclid(360.0);
+    match HUE_EDGES.iter().position(|&e| h < e) {
+        Some(0) | None => NEUTRAL,
+        Some(i) => NEUTRAL + i,
+    }
 }
 
 pub(crate) fn measure(img: &RgbImage) -> Stats {
@@ -177,146 +131,156 @@ pub(crate) fn measure(img: &RgbImage) -> Stats {
         img
     };
     let lut = srgb_lut();
-    let mut lights = Vec::with_capacity(img.len() / 3);
-    let mut colour = Vec::with_capacity(img.len() / 3);
+    let mut sums = [[0f64; 5]; CLASSES];
+    let mut total = 0f64;
     for p in img.pixels() {
-        let lab = oklab(lut[p[0] as usize], lut[p[1] as usize], lut[p[2] as usize]);
-        let l = (lab[0] * 100.0) as f32;
-        lights.push(l);
         // Clipped pixels carry no colour information.
-        if p.0.iter().all(|&c| c < 250) && p.0.iter().any(|&c| c > 4) {
-            colour.push([l, (lab[1] * 100.0) as f32, (lab[2] * 100.0) as f32]);
+        if p.0.iter().any(|&c| c >= 250) || p.0.iter().all(|&c| c <= 4) {
+            continue;
         }
-    }
-    lights.sort_unstable_by(f32::total_cmp);
-    let l = [0.05, 0.25, 0.5, 0.75, 0.95].map(|q| {
-        lights
-            .get(((lights.len().max(1) - 1) as f64 * q).round() as usize)
-            .map_or(0.0, |x| f64::from(*x))
-    });
-    let mut chroma = colour.iter().map(|p| p[1].hypot(p[2])).collect::<Vec<_>>();
-    let keep = ((chroma.len() as f64 * 0.98).ceil() as usize).min(chroma.len());
-    if keep > 0 && keep < chroma.len() {
-        chroma.select_nth_unstable_by(keep, f32::total_cmp);
-    }
-    let c = chroma[..keep].iter().map(|&x| f64::from(x)).sum::<f64>() / keep.max(1) as f64;
-    // Mid tones for the balance, darkest and brightest quarters for the tonal tint.
-    let (q1, q3) = (l[1] as f32, l[3] as f32);
-    let (mut mids, mut shadows, mut highs) = (Vec::new(), Vec::new(), Vec::new());
-    for p in &colour {
-        let ab = [p[1], p[2]];
-        if (15.0..=95.0).contains(&p[0]) {
-            mids.push(ab);
-        }
-        if p[0] <= q1 {
-            shadows.push(ab);
-        }
-        if p[0] >= q3 {
-            highs.push(ab);
-        }
-    }
-    let wb = mean_shift(&mids, [0.0, 0.0]);
-    let near = mids
-        .iter()
-        .filter(|p| len(sub([f64::from(p[0]), f64::from(p[1])], wb)) < 5.0)
-        .count();
-    let mut hue = [0.0; 6];
-    for p in &colour {
-        let ch = f64::from(p[1].hypot(p[2]));
-        if ch > 3.0 {
-            let angle = f64::from(p[2]).atan2(f64::from(p[1])) + std::f64::consts::PI;
-            hue[((angle / std::f64::consts::TAU * 6.0) as usize).min(5)] += ch;
-        }
-    }
-    let total = hue.iter().sum::<f64>();
-    if total > 0.0 {
-        hue = hue.map(|h| h / total);
+        let lab = oklab(lut[p[0] as usize], lut[p[1] as usize], lut[p[2] as usize]);
+        let (l, a, b) = (lab[0] * 100.0, lab[1] * 100.0, lab[2] * 100.0);
+        let s = &mut sums[class_of(l as f32, a as f32, b as f32)];
+        s[0] += 1.0;
+        s[1] += l;
+        s[2] += a;
+        s[3] += b;
+        s[4] += a.hypot(b);
+        total += 1.0;
     }
     Stats {
-        l,
-        c,
-        wb,
-        tint: [
-            sub(mean_shift(&shadows, wb), wb),
-            sub(mean_shift(&highs, wb), wb),
-        ],
-        neutral: near as f64 * 100.0 / mids.len().max(1) as f64,
-        hue,
+        cls: sums.map(|s| {
+            let n = s[0].max(1.0);
+            Class {
+                share: s[0] / total.max(1.0),
+                l: s[1] / n,
+                ab: [s[2] / n, s[3] / n],
+                c: s[4] / n,
+            }
+        }),
     }
 }
 
-/// Several references: every statistic averaged.
+/// Several references: shares averaged, class means weighted by share.
 pub(crate) fn combine(all: &[Stats]) -> Stats {
     let n = all.len().max(1) as f64;
-    let avg = |f: &dyn Fn(&Stats) -> f64| all.iter().map(f).sum::<f64>() / n;
     Stats {
-        l: std::array::from_fn(|i| avg(&|s| s.l[i])),
-        c: avg(&|s| s.c),
-        wb: std::array::from_fn(|i| avg(&|s| s.wb[i])),
-        tint: std::array::from_fn(|t| std::array::from_fn(|i| avg(&|s| s.tint[t][i]))),
-        neutral: avg(&|s| s.neutral),
-        hue: std::array::from_fn(|i| avg(&|s| s.hue[i])),
+        cls: std::array::from_fn(|i| {
+            let w = all.iter().map(|s| s.cls[i].share).sum::<f64>();
+            let mean = |f: &dyn Fn(&Class) -> f64| {
+                all.iter()
+                    .map(|s| s.cls[i].share * f(&s.cls[i]))
+                    .sum::<f64>()
+                    / w.max(1e-12)
+            };
+            Class {
+                share: w / n,
+                l: mean(&|c| c.l),
+                ab: [mean(&|c| c.ab[0]), mean(&|c| c.ab[1])],
+                c: mean(&|c| c.c),
+            }
+        }),
     }
 }
 
-/// The goal for a target: its own statistics moved `strength` (0..1) toward the reference.
+/// Matched classes and their weights: the smaller share, where both hold at least MIN_SHARE.
+fn weights(target: &Stats, reference: &Stats) -> [f64; CLASSES] {
+    std::array::from_fn(|i| {
+        let (t, r) = (target.cls[i].share, reference.cls[i].share);
+        if t >= MIN_SHARE && r >= MIN_SHARE {
+            t.min(r)
+        } else {
+            0.0
+        }
+    })
+}
+
+/// The goal per class: the target's class moved `strength` (0..1) toward the reference's.
 fn goal(target: &Stats, reference: &Stats, strength: f64) -> Stats {
     let mix = |t: f64, r: f64| t + strength * (r - t);
     Stats {
-        l: std::array::from_fn(|i| mix(target.l[i], reference.l[i])),
-        c: mix(target.c, reference.c),
-        wb: std::array::from_fn(|i| mix(target.wb[i], reference.wb[i])),
-        tint: std::array::from_fn(|t| {
-            std::array::from_fn(|i| mix(target.tint[t][i], reference.tint[t][i]))
+        cls: std::array::from_fn(|i| {
+            let (t, r) = (target.cls[i], reference.cls[i]);
+            Class {
+                share: r.share,
+                l: mix(t.l, r.l),
+                ab: [mix(t.ab[0], r.ab[0]), mix(t.ab[1], r.ab[1])],
+                c: mix(t.c, r.c),
+            }
         }),
-        ..reference.clone()
     }
 }
 
-/// Measured minus goal: per plain slider metric, then shadow and highlight tint.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Residual {
-    s: [f64; 5],
-    tint: [[f64; 2]; 2],
+/// Fit over the matched classes, Oklab x100: the target needs
+/// `ln L + e + k ln(L / 50)` and colour `(1 + s) ab + shift` to reach the goal.
+/// `cost` is the weighted RMS class difference, the loop's measure.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Model {
+    e: f64,
+    k: f64,
+    shift: [f64; 2],
+    s: f64,
+    cost: f64,
 }
-fn residual(m: &Stats, g: &Stats) -> Residual {
-    let (a, b) = (m.metrics(), g.metrics());
-    Residual {
-        s: std::array::from_fn(|i| a[i] - b[i]),
-        tint: [sub(m.tint[0], g.tint[0]), sub(m.tint[1], g.tint[1])],
+
+pub(crate) fn fit(t: &Stats, g: &Stats, w: &[f64; CLASSES]) -> Model {
+    // A class that emptied out (pixels moved to another class) drops out this round.
+    let used = (0..CLASSES)
+        .filter(|&i| w[i] > 0.0 && t.cls[i].share > 0.0)
+        .collect::<Vec<_>>();
+    let sw = used.iter().map(|&i| w[i]).sum::<f64>();
+    if sw <= 0.0 {
+        return Model::default();
     }
-}
-impl Residual {
-    fn balance(&self) -> f64 {
-        len([self.s[3], self.s[2]])
-    }
-    fn tints(&self) -> f64 {
-        0.5 * (len(self.tint[0]).powi(2) + len(self.tint[1]).powi(2))
-    }
-    /// One number to minimise: roughly "just noticeable differences".
-    pub(crate) fn cost(&self) -> f64 {
-        let [tone, spread, _, _, c] = self.s;
-        (tone.powi(2) + (spread / 2.0).powi(2) + self.balance().powi(2) + c.powi(2) + self.tints())
-            .sqrt()
-    }
-    fn close(&self) -> bool {
-        let [tone, spread, _, _, c] = self.s;
-        tone.abs() < 1.5
-            && spread.abs() < 3.0
-            && self.balance() < 1.0
-            && c.abs() < 1.0
-            && self.tint.iter().all(|t| len(*t) < 1.5)
-    }
-    /// Public form: what is left, colour balance including tonal tint.
-    fn public(&self) -> Value {
-        let colour = (self.balance().powi(2) + self.tints()).sqrt();
-        json!({"tone":r1(self.s[0]),"contrast":r1(self.s[1]),"color":r1(colour),"sat":r1(self.s[4])})
+    let avg = |f: &dyn Fn(usize) -> f64| used.iter().map(|&i| w[i] * f(i)).sum::<f64>() / sw;
+    // Lightness in log space, where exposure (a gain) is an offset and contrast
+    // (a power around mid grey) a slope: Oklab L is close to the cube root of
+    // luminance. Weighted line through (ln(L_t / 50), ln(L_goal / L_t)).
+    let x = |i: usize| (t.cls[i].l.max(1.0) / 50.0).ln();
+    let d = |i: usize| (g.cls[i].l.max(1.0) / t.cls[i].l.max(1.0)).ln();
+    let (xm, dm) = (avg(&x), avg(&d));
+    let lo = used.iter().map(|&i| t.cls[i].l).fold(f64::MAX, f64::min);
+    let hi = used.iter().map(|&i| t.cls[i].l).fold(f64::MIN, f64::max);
+    let sxx = avg(&|i| (x(i) - xm).powi(2));
+    let k = if used.len() >= 3 && hi - lo >= MIN_SPAN && sxx > 1e-9 {
+        avg(&|i| (x(i) - xm) * (d(i) - dm)) / sxx
+    } else {
+        0.0
+    };
+    let e = dm - k * xm;
+    // Colour: least squares for s, shift_a, shift_b over both axes of every class.
+    // Colour per unit lightness (scaled to L 50): Oklab chroma shrinks with
+    // lightness, so exposure alone must not read as a saturation change.
+    let n = |c: &Class, j: usize| c.ab[j] * 50.0 / c.l.max(1.0);
+    let (a, b) = (|i: usize| n(&t.cls[i], 0), |i: usize| n(&t.cls[i], 1));
+    let (da, db) = (
+        |i: usize| n(&g.cls[i], 0) - n(&t.cls[i], 0),
+        |i: usize| n(&g.cls[i], 1) - n(&t.cls[i], 1),
+    );
+    let (ma, mb) = (avg(&a), avg(&b));
+    let (mda, mdb) = (avg(&da), avg(&db));
+    // Centred: s from the spread of chroma around the mean, shift from the means.
+    let var = avg(&|i| (a(i) - ma).powi(2) + (b(i) - mb).powi(2));
+    let s = if var > 4.0 {
+        avg(&|i| (a(i) - ma) * (da(i) - mda) + (b(i) - mb) * (db(i) - mdb)) / var
+    } else {
+        0.0
+    };
+    let shift = [mda - s * ma, mdb - s * mb];
+    let cost = avg(&|i| (g.cls[i].l - t.cls[i].l).powi(2) + da(i).powi(2) + db(i).powi(2)).sqrt();
+    Model {
+        e,
+        k,
+        shift,
+        s,
+        cost,
     }
 }
 
 /// A plain slider: Develop key (Vibrance/Saturation chosen per photo), dead band
 /// on its residual, largest step per round, smallest change to learn from,
-/// symmetric range and stored precision.
+/// symmetric range, stored precision, and the largest total change per match
+/// (Temperature: relative units; Kelvin uses 15% of the starting mired).
 struct Slider {
     key: &'static str,
     band: f64,
@@ -324,36 +288,44 @@ struct Slider {
     learn: f64,
     range: f64,
     unit: f64,
+    cap: f64,
 }
 #[rustfmt::skip]
 const SLIDERS: [Slider; 5] = [
-    Slider { key: "Exposure2012", band: 0.8, step: 1.5, learn: 0.05, range: 5.0, unit: 0.01 },
-    Slider { key: "Contrast2012", band: 2.0, step: 40.0, learn: 3.0, range: 100.0, unit: 1.0 },
-    // Relative scale; Kelvin is converted to minus mired (see `Mapping`).
-    Slider { key: "Temperature", band: 0.6, step: 40.0, learn: 3.0, range: 100.0, unit: 1.0 },
-    Slider { key: "Tint", band: 0.6, step: 40.0, learn: 3.0, range: 150.0, unit: 1.0 },
-    Slider { key: "Saturation", band: 0.6, step: 40.0, learn: 3.0, range: 100.0, unit: 1.0 },
+    Slider { key: "Exposure2012", band: 0.8, step: 1.0, learn: 0.05, range: 5.0, unit: 0.01, cap: 1.0 },
+    Slider { key: "Contrast2012", band: 2.0, step: 30.0, learn: 3.0, range: 100.0, unit: 1.0, cap: 30.0 },
+    Slider { key: "Temperature", band: 0.6, step: 15.0, learn: 2.0, range: 100.0, unit: 1.0, cap: 15.0 },
+    Slider { key: "Tint", band: 0.6, step: 15.0, learn: 2.0, range: 150.0, unit: 1.0, cap: 15.0 },
+    Slider { key: "Saturation", band: 0.6, step: 25.0, learn: 2.0, range: 100.0, unit: 1.0, cap: 25.0 },
 ];
 const TEMP: usize = 2;
 const SAT: usize = 4;
-/// Color Grading shadow and highlight wheels (legacy SplitToning names).
-const WHEELS: [(&str, &str); 2] = [
-    ("SplitToningShadowHue", "SplitToningShadowSaturation"),
-    ("SplitToningHighlightHue", "SplitToningHighlightSaturation"),
-];
-/// Largest wheel change per round, smallest to learn from, and the highest
-/// saturation written (beyond it the tint becomes a look).
-const WHEEL_STEP: f64 = 30.0;
-const WHEEL_LEARN: f64 = 3.0;
-const WHEEL_MAX: f64 = 60.0;
+const KELVIN_CAP: f64 = 0.15;
 
-/// Control state: the five sliders (`s[TEMP]` is the relative value, or minus
-/// mired for Kelvin, so larger is warmer either way) and the two Color Grading
-/// wheels as cartesian (saturation x cos hue, saturation x sin hue).
+/// Residual per slider, current minus goal, each growing with its slider:
+/// lightness change at L 50 (50 e), contrast (50 k),
+/// b (blue-yellow), a (green-magenta), chroma change (s x mean chroma).
+fn residual(m: &Model, chroma: f64) -> [f64; 5] {
+    [
+        -50.0 * m.e,
+        -50.0 * m.k,
+        -m.shift[1],
+        -m.shift[0],
+        -m.s * chroma,
+    ]
+}
+fn close(r: &[f64; 5]) -> bool {
+    r[0].abs() < 1.5 && r[1].abs() < 3.0 && len([r[2], r[3]]) < 1.0 && r[4].abs() < 1.0
+}
+fn public(r: &[f64; 5], coverage: f64) -> Value {
+    json!({"tone":r1(r[0]),"contrast":r1(r[1]),"color":r1(len([r[2], r[3]])),"sat":r1(r[4]),"coverage":(coverage*100.0).round()/100.0})
+}
+
+/// Control state of the five sliders; `s[TEMP]` is the relative value, or minus
+/// mired for Kelvin, so larger is warmer either way.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Controls {
     s: [f64; 5],
-    g: [[f64; 2]; 2],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -361,14 +333,6 @@ pub(crate) struct Mapping {
     kelvin: bool,
     /// Vibrance when saturation must rise (protects skin), Saturation when it must fall.
     vibrance: bool,
-}
-
-fn wheel(hue: f64, sat: f64) -> [f64; 2] {
-    let r = hue.to_radians();
-    [sat * r.cos(), sat * r.sin()]
-}
-fn polar(v: [f64; 2]) -> (f64, f64) {
-    (v[1].atan2(v[0]).to_degrees().rem_euclid(360.0), len(v))
 }
 
 impl Mapping {
@@ -393,30 +357,22 @@ impl Mapping {
                     v
                 }
             }),
-            g: WHEELS.map(|(hue, sat)| wheel(n(hue), n(sat))),
         }
     }
     /// Values as Lightroom stores them, clamped to each key's range.
     fn values(&self, u: &Controls) -> Map<String, Value> {
-        let mut m = Map::new();
-        for (i, sl) in SLIDERS.iter().enumerate() {
-            let v = if i == TEMP && self.kelvin {
-                (-1e6 / u.s[i].min(-20.0)).clamp(2000.0, 50000.0).round()
-            } else {
-                (u.s[i].clamp(-sl.range, sl.range) / sl.unit).round() * sl.unit
-            };
-            m.insert(self.key(i).into(), json!(v));
-        }
-        for (v, (hue, amount)) in u.g.iter().zip(WHEELS) {
-            let (h, s) = polar(*v);
-            let s = s.min(100.0).round();
-            m.insert(
-                hue.into(),
-                json!(if s > 0.0 { h.round() % 360.0 } else { 0.0 }),
-            );
-            m.insert(amount.into(), json!(s));
-        }
-        m
+        SLIDERS
+            .iter()
+            .enumerate()
+            .map(|(i, sl)| {
+                let v = if i == TEMP && self.kelvin {
+                    (-1e6 / u.s[i].min(-20.0)).clamp(2000.0, 50000.0).round()
+                } else {
+                    (u.s[i].clamp(-sl.range, sl.range) / sl.unit).round() * sl.unit
+                };
+                (self.key(i).to_owned(), json!(v))
+            })
+            .collect()
     }
     /// Controls after a round trip through stored values (what Lightroom will hold).
     pub(crate) fn quantize(&self, u: &Controls) -> Controls {
@@ -434,27 +390,20 @@ impl Mapping {
     }
 }
 
-/// Starting gains (metric change in Oklab x100 per control unit), sliders then
-/// wheels. Rough priors; the loop replaces them with the response it measures.
-fn priors(m: &Stats, map: &Mapping) -> [f64; 6] {
-    [
-        (0.231 * m.l[2]).max(3.0),
-        0.25,
-        0.06,
-        0.05,
-        (m.c * if map.vibrance { 0.007 } else { 0.01 }).max(0.02),
-        0.06,
-    ]
-}
-
 pub(crate) struct Loop {
     pub(crate) map: Mapping,
     goal: Stats,
-    prior: [f64; 6],
-    gains: [f64; 6],
+    w: [f64; CLASSES],
+    pub(crate) coverage: f64,
+    /// Mean chroma of the matched chromatic classes, for the saturation residual.
+    chroma: f64,
+    prior: [f64; 5],
+    gains: [f64; 5],
+    caps: [f64; 5],
+    pub(crate) capped: [bool; 5],
     pub(crate) start: Controls,
     pub(crate) best: Controls,
-    best_m: Stats,
+    best_r: [f64; 5],
     pub(crate) best_cost: f64,
     pub(crate) current: Controls,
     pending: Option<Controls>,
@@ -465,98 +414,130 @@ pub(crate) struct Loop {
 }
 
 impl Loop {
-    pub(crate) fn new(reference: &Stats, m0: Stats, settings: &Value, strength: f64) -> Self {
-        let goal = goal(&m0, reference, strength);
+    pub(crate) fn new(reference: &Stats, m0: &Stats, settings: &Value, strength: f64) -> Self {
+        let w = weights(m0, reference);
+        let goal = goal(m0, reference, strength);
+        let coverage = w.iter().sum::<f64>();
+        let chroma = ((NEUTRAL..CLASSES).map(|i| w[i] * m0.cls[i].c).sum::<f64>()
+            / w[NEUTRAL..].iter().sum::<f64>().max(1e-12))
+        .max(5.0);
+        let model = fit(m0, &goal, &w);
         let kelvin = settings["Temperature"]
             .as_f64()
             .is_some_and(|t| t >= KELVIN_MIN);
-        let map = Mapping::new(kelvin, m0.c < goal.c);
+        let map = Mapping::new(kelvin, model.s > 0.0);
         let start = map.quantize(&map.read(settings));
-        let prior = priors(&m0, &map);
-        let cost = residual(&m0, &goal).cost();
+        // Rough priors (residual units per slider unit); the loop learns each photo's response.
+        let prior = [
+            50.0 * std::f64::consts::LN_2 / 3.0,
+            0.3,
+            0.06,
+            0.05,
+            chroma * if map.vibrance { 0.007 } else { 0.01 },
+        ];
+        let mut caps = SLIDERS.map(|s| s.cap);
+        if kelvin {
+            caps[TEMP] = KELVIN_CAP * start.s[TEMP].abs();
+        }
         Loop {
             map,
             goal,
+            w,
+            coverage,
+            chroma,
             prior,
             gains: prior,
+            caps,
+            capped: [false; 5],
             start,
             best: start,
-            best_m: m0,
-            best_cost: cost,
+            best_r: residual(&model, chroma),
+            best_cost: model.cost,
             current: start,
             pending: None,
             damp: 1.0,
             writes: 0,
             rejected: 0,
-            trace: vec![cost],
+            trace: vec![model.cost],
         }
     }
-    pub(crate) fn residual(&self) -> Residual {
-        residual(&self.best_m, &self.goal)
+    pub(crate) fn residual(&self) -> [f64; 5] {
+        self.best_r
+    }
+    fn assess(&self, m: &Stats) -> ([f64; 5], f64) {
+        let model = fit(m, &self.goal, &self.w);
+        (residual(&model, self.chroma), model.cost)
     }
     /// The next controls to write, from the best state so far; None to stop.
     pub(crate) fn plan(&mut self) -> Option<Controls> {
-        let r = self.residual();
-        if self.writes >= ROUNDS || r.close() || self.damp < 0.2 {
+        // A first write that measured no better ends the match (the driver restores).
+        if self.writes >= ROUNDS
+            || close(&self.best_r)
+            || self.damp < 0.2
+            || (self.writes == 1 && self.rejected == 1)
+        {
             return None;
         }
-        let next = self.step(&r);
+        let (g, k, b, r) = (self.gains, self.damp, self.best, self.best_r);
+        let mut s = b.s;
+        for (i, sl) in SLIDERS.iter().enumerate() {
+            // Dead bands keep keys that already match untouched.
+            if r[i].abs() < sl.band {
+                continue;
+            }
+            let want = b.s[i] + (-r[i] / g[i] * k).clamp(-sl.step, sl.step);
+            let (lo, hi) = (
+                self.start.s[i] - self.caps[i],
+                self.start.s[i] + self.caps[i],
+            );
+            if want < lo || want > hi {
+                self.capped[i] = true;
+            }
+            s[i] = want.clamp(lo, hi);
+        }
+        let next = self.map.quantize(&Controls { s });
         if next == self.best {
             return None;
         }
         self.pending = Some(next);
         Some(next)
     }
-    fn step(&self, r: &Residual) -> Controls {
-        let (g, k, b) = (&self.gains, self.damp, self.best);
-        // Dead bands keep keys that already match untouched.
-        let s = std::array::from_fn(|i| {
-            let sl = &SLIDERS[i];
-            if r.s[i].abs() < sl.band {
-                b.s[i]
-            } else {
-                b.s[i] + (-r.s[i] / g[i] * k).clamp(-sl.step, sl.step)
-            }
+    /// Whether a preview shows the planned change. Byte inequality is no proof:
+    /// a frame from another source can still hold the old pixels. A planned
+    /// change predicted to move a residual by 0.5 or more must move it by at
+    /// least 15% of that, in some control, for the frame to count as new.
+    pub(crate) fn responded(&self, m: &Stats) -> bool {
+        let Some(u) = self.pending else { return true };
+        let (now, _) = self.assess(m);
+        let moves = (0..5).map(|i| {
+            let predicted = self.gains[i] * (u.s[i] - self.best.s[i]);
+            (predicted.abs(), (now[i] - self.best_r[i]).abs())
         });
-        let grades = std::array::from_fn(|w| {
-            let (cur, res) = (b.g[w], r.tint[w]);
-            if len(res) < 1.5 && cur == self.start.g[w] {
-                return cur;
-            }
-            let want = [-res[0], -res[1]];
-            let amount = (len(want) / g[5] * k).min(WHEEL_STEP);
-            let (h, s) = polar(add(cur, wheel(grading_hue(want), amount)));
-            wheel(h, s.min(WHEEL_MAX))
-        });
-        self.map.quantize(&Controls { s, g: grades })
+        let meaningful = moves.filter(|(p, _)| *p >= 0.5).collect::<Vec<_>>();
+        meaningful.is_empty() || meaningful.iter().any(|(p, seen)| *seen >= 0.15 * p)
     }
     /// Record the measurement of the state written from the last plan.
-    pub(crate) fn observe(&mut self, m: Stats) {
+    pub(crate) fn observe(&mut self, m: &Stats) {
         let Some(u) = self.pending.take() else { return };
         self.writes += 1;
         self.current = u;
-        let b = self.best;
-        let (now, before) = (m.metrics(), self.best_m.metrics());
+        let (now, cost) = self.assess(m);
         for (i, sl) in SLIDERS.iter().enumerate() {
-            self.learn(i, u.s[i] - b.s[i], now[i] - before[i], sl.learn);
-        }
-        // Grading: response along the direction of the wheel change.
-        for w in 0..2 {
-            let du = sub(u.g[w], b.g[w]);
-            if len(du) >= WHEEL_LEARN {
-                let dm = sub(
-                    add(m.tint[w], m.wb),
-                    add(self.best_m.tint[w], self.best_m.wb),
-                );
-                let dir = grading_dir(du);
-                self.learn(5, len(du), dm[0] * dir[0] + dm[1] * dir[1], WHEEL_LEARN);
+            let (du, dm) = (u.s[i] - self.best.s[i], now[i] - self.best_r[i]);
+            if du.abs() >= sl.learn {
+                let g = dm / du;
+                self.gains[i] = if g > 0.0 && dm.abs() > 0.3 {
+                    g.clamp(self.prior[i] / 5.0, self.prior[i] * 5.0)
+                } else {
+                    // No or wrong-way response: be more careful with this control.
+                    (self.gains[i] * 2.0).min(self.prior[i] * 5.0)
+                };
             }
         }
-        let cost = residual(&m, &self.goal).cost();
         self.trace.push(cost);
         if cost < self.best_cost - 0.05 {
             self.best = u;
-            self.best_m = m;
+            self.best_r = now;
             self.best_cost = cost;
             self.damp = 1.0;
         } else {
@@ -564,58 +545,41 @@ impl Loop {
             self.damp *= 0.5;
         }
     }
-    fn learn(&mut self, i: usize, du: f64, dm: f64, min: f64) {
-        if du.abs() < min {
-            return;
-        }
-        let g = dm / du;
-        self.gains[i] = if g > 0.0 && dm.abs() > 0.3 {
-            g.clamp(self.prior[i] / 5.0, self.prior[i] * 5.0)
+    /// Keys whose cap bound and that ended at the cap.
+    fn capped_keys(&self) -> Vec<&'static str> {
+        (0..5)
+            .filter(|&i| {
+                self.capped[i]
+                    && ((self.best.s[i] - self.start.s[i]).abs() - self.caps[i]).abs()
+                        <= SLIDERS[i].unit.max(self.caps[i] * 0.02)
+            })
+            .map(|i| self.map.key(i))
+            .collect()
+    }
+    /// Why a match deserves a look, or must not be written.
+    fn unreliable(&self) -> Option<&'static str> {
+        if self.coverage < MIN_COVERAGE {
+            Some("content_differs")
+        } else if self.w[..NEUTRAL].iter().all(|&w| w == 0.0) {
+            Some("no_neutrals")
         } else {
-            // No or wrong-way response: be more careful with this control.
-            (self.gains[i] * 2.0).min(self.prior[i] * 5.0)
-        };
-    }
-}
-/// Unit Oklab direction of a Color Grading wheel vector (inverse of `grading_hue`).
-fn grading_dir(wheel_vec: [f64; 2]) -> [f64; 2] {
-    let (hue, _) = polar(wheel_vec);
-    // Search the Oklab hue whose grading hue is closest; 1 degree is enough.
-    let mut best = (f64::MAX, [1.0, 0.0]);
-    for i in 0..360 {
-        let t = f64::from(i).to_radians();
-        let d = [t.cos(), t.sin()];
-        let e = (grading_hue(d) - hue + 540.0).rem_euclid(360.0) - 180.0;
-        if e.abs() < best.0 {
-            best = (e.abs(), d);
+            None
         }
-    }
-    best.1
-}
-
-/// Why a match deserves a look: content unlike the reference, no near-neutral
-/// pixels to judge white balance by, or a large exposure change (stops).
-fn reliability(target: &Stats, reference: &Stats, exposure_change: f64) -> Option<&'static str> {
-    let hue = target
-        .hue
-        .iter()
-        .zip(&reference.hue)
-        .map(|(a, b)| (a - b).abs())
-        .sum::<f64>()
-        / 2.0;
-    if hue > 0.5 || (target.l[2] - reference.l[2]).abs() > 30.0 {
-        Some("content_differs")
-    } else if target.neutral < 3.0 || reference.neutral < 3.0 {
-        Some("no_neutrals")
-    } else if exposure_change.abs() > 2.0 {
-        Some("large_change")
-    } else {
-        None
     }
 }
 
 fn stats_json(s: &Stats) -> Value {
-    json!({"l":s.l.map(r1),"c":r1(s.c),"wb":s.wb.map(r1),"sh":s.tint[0].map(r1),"hi":s.tint[1].map(r1),"neutral":r1(s.neutral)})
+    json!(
+        s.cls
+            .iter()
+            .map(|c| json!([
+                (c.share * 1000.0).round() / 10.0,
+                r1(c.l),
+                r1(c.ab[0]),
+                r1(c.ab[1])
+            ]))
+            .collect::<Vec<_>>()
+    )
 }
 
 /// Decode a caller's reference JPEG. The path is already inside allowed roots.
@@ -712,23 +676,6 @@ async fn fetch_all(jobs: &Jobs, catalog: &Value, photos: &[String]) -> Vec<Resul
     out
 }
 
-/// Fetch after a write until the bytes differ from the previous ones (a stale
-/// SDK thumbnail would repeat them). None when they never changed.
-async fn fetch_changed(
-    jobs: &Jobs,
-    catalog: &Value,
-    photo: &str,
-    before: &str,
-) -> Result<Option<Fetched>> {
-    for wait in std::iter::once(0).chain(STALE_WAIT_MS) {
-        tokio::time::sleep(Duration::from_millis(wait)).await;
-        if let Some(f) = fetch(jobs, catalog, photo, Some(before)).await? {
-            return Ok(Some(f));
-        }
-    }
-    Ok(None)
-}
-
 async fn write(
     jobs: &Jobs,
     catalog: &Value,
@@ -795,20 +742,22 @@ async fn target(
     } = first;
     let mut row = Map::new();
     row.insert("photo_ref".into(), json!(photo_ref));
-    let mut lp = Loop::new(reference, initial.clone(), &base, o.strength);
+    let mut lp = Loop::new(reference, &initial, &base, o.strength);
     let mut detail = Map::new();
-    if o.suggest {
+    let why = lp.unreliable();
+    // A wrong write is worse than none: low coverage only proposes.
+    if o.suggest || why == Some("content_differs") {
         let r = lp.residual();
         let proposal = lp
             .plan()
             .map(|u| lp.map.diff(&u, &base))
             .unwrap_or_default();
         row.insert("proposed".into(), Value::Object(proposal));
-        row.insert("left".into(), r.public());
+        row.insert("left".into(), public(&r, lp.coverage));
     } else {
         let (mut settings, mut hash, mut stats) = (base.clone(), hash, initial.clone());
         let mut stale = false;
-        while let Some(u) = lp.plan() {
+        'rounds: while let Some(u) = lp.plan() {
             let values = lp.map.diff(&u, &settings);
             let safety = if lp.writes == 0 {
                 o.first.clone()
@@ -816,25 +765,29 @@ async fn target(
                 guard(&settings, &values)
             };
             write(jobs, catalog, &photo_ref, values.clone(), safety).await?;
-            match fetch_changed(jobs, catalog, &photo_ref, &hash).await? {
-                Some(f) => {
-                    // Judge the state Lightroom holds, should it have rounded a value;
-                    // edits by someone else are caught by expected_settings on the next write.
-                    if !holds(&f.settings, &values) {
-                        lp.pending = Some(lp.map.quantize(&lp.map.read(&f.settings)));
-                    }
-                    lp.observe(f.stats.clone());
-                    (settings, hash, stats) = (f.settings, f.hash, f.stats);
+            for wait in std::iter::once(0).chain(STALE_WAIT_MS) {
+                tokio::time::sleep(Duration::from_millis(wait)).await;
+                let Some(f) = fetch(jobs, catalog, &photo_ref, Some(&hash)).await? else {
+                    continue;
+                };
+                hash = f.hash.clone();
+                // Judge the state Lightroom holds, should it have rounded a value;
+                // edits by someone else are caught by expected_settings on the next write.
+                if !holds(&f.settings, &values) {
+                    lp.pending = Some(lp.map.quantize(&lp.map.read(&f.settings)));
                 }
-                None => {
-                    // The write happened but no new pixels arrived: stop, keep it, say so.
-                    lp.current = u;
-                    lp.best = u;
-                    lp.writes += 1;
-                    stale = true;
-                    break;
+                if lp.responded(&f.stats) {
+                    lp.observe(&f.stats);
+                    (settings, stats) = (f.settings, f.stats);
+                    continue 'rounds;
                 }
             }
+            // The write happened but no new pixels arrived: stop, keep it, say so.
+            lp.current = u;
+            lp.best = u;
+            lp.writes += 1;
+            stale = true;
+            break;
         }
         let reverted = lp.current != lp.best;
         if reverted {
@@ -844,7 +797,7 @@ async fn target(
             lp.writes += 1;
         }
         row.insert("set".into(), Value::Object(lp.map.diff(&lp.best, &base)));
-        row.insert("left".into(), lp.residual().public());
+        row.insert("left".into(), public(&lp.residual(), lp.coverage));
         row.insert("steps".into(), json!(lp.writes));
         if stale {
             row.insert("preview_not_refreshed".into(), json!(true));
@@ -859,7 +812,11 @@ async fn target(
             detail.insert("reverted".into(), json!(reverted));
         }
     }
-    if let Some(why) = reliability(&initial, reference, lp.best.s[0] - lp.start.s[0]) {
+    let capped = lp.capped_keys();
+    if !capped.is_empty() {
+        row.insert("capped".into(), json!(capped));
+    }
+    if let Some(why) = why {
         row.insert("unreliable".into(), json!(why));
     }
     if o.detail {
@@ -890,7 +847,7 @@ fn group(rows: Vec<Map<String, Value>>) -> Vec<Value> {
 }
 
 /// Only with detail=true; compact results use self-explanatory names.
-const KEY: &str = "left: difference to the reference in Oklab x100 (about 1 = just noticeable), color includes shadow/highlight tint; m: Oklab x100 statistics (l lightness p5/p25/p50/p75/p95, c chroma, wb balance a/b, sh/hi tint, neutral % near-neutral pixels) and cost per round";
+const KEY: &str = "left: what is still different from the reference over the colour classes both share, Oklab x100 (about 1 = just noticeable): tone (lightness at L 50), contrast (lightness change at L 0/100), color (cast), sat (chroma change), coverage (0..1 share of the frame compared; below 0.35 nothing is written); m: per class [share %, L, a, b] for dark/mid/light neutrals then red, orange, yellow, green, cyan, blue, purple, and cost per round";
 
 fn row(photo: &str, status: &str, error: Option<String>) -> Map<String, Value> {
     let mut r = Map::from_iter([
@@ -1010,90 +967,144 @@ mod tests {
     use super::*;
     use image::Rgb;
 
-    /// A synthetic scene: a lightness ramp, a grey card, a coloured patch and foliage.
-    fn base(x: u32, y: u32) -> [f64; 3] {
-        let ramp = 0.04 + 0.9 * f64::from(x) / 299.0;
-        if y < 60 {
-            [ramp; 3]
-        } else if y < 120 {
-            if x < 150 {
-                [0.18, 0.18, 0.18]
-            } else {
-                [0.55, 0.2, 0.1]
-            }
-        } else if x < 150 {
-            [0.08, 0.2, 0.05]
-        } else {
-            [0.3, 0.32, 0.36]
-        }
+    /// Linear-light patches: dark, mid and light grey, blue (sky), orange (rock,
+    /// skin), green (foliage), red.
+    const PATCHES: [[f64; 3]; 7] = [
+        [0.01, 0.01, 0.01],
+        [0.18, 0.18, 0.18],
+        [0.6, 0.6, 0.6],
+        [0.15, 0.3, 0.65],
+        [0.55, 0.25, 0.08],
+        [0.08, 0.22, 0.05],
+        [0.45, 0.05, 0.06],
+    ];
+    const EVEN: [f64; 7] = [1.0; 7];
+    /// Global change in linear light: gain, white-balance multipliers, contrast
+    /// (power around mid grey) and saturation.
+    #[derive(Clone, Copy)]
+    struct Look {
+        gain: f64,
+        wb: [f64; 3],
+        contrast: f64,
+        sat: f64,
     }
-    /// Render the scene in linear light with gain, white-balance multipliers,
-    /// contrast (around mid grey, in log space) and saturation.
-    fn render(gain: f64, wb: [f64; 3], contrast: f64, sat: f64) -> RgbImage {
-        let encode = |c: f64| {
-            let c = c.clamp(0.0, 1.0);
-            let v = if c <= 0.003_130_8 {
-                12.92 * c
-            } else {
-                1.055 * c.powf(1.0 / 2.4) - 0.055
-            };
-            (v * 255.0).round() as u8
+    const PLAIN: Look = Look {
+        gain: 1.0,
+        wb: [1.0; 3],
+        contrast: 1.0,
+        sat: 1.0,
+    };
+    fn encode(c: f64) -> u8 {
+        let c = c.clamp(0.0, 1.0);
+        let v = if c <= 0.003_130_8 {
+            12.92 * c
+        } else {
+            1.055 * c.powf(1.0 / 2.4) - 0.055
         };
-        RgbImage::from_fn(300, 200, |x, y| {
-            let p = base(x, y);
-            let y_ = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
-            let p = p.map(|c| y_ + sat * (c - y_));
-            let p: Vec<f64> = (0..3)
-                .map(|i| {
-                    let v = (p[i] * wb[i] * gain).max(1e-6);
-                    0.18 * (v / 0.18).powf(contrast)
-                })
-                .collect();
-            Rgb([encode(p[0]), encode(p[1]), encode(p[2])])
+        (v * 255.0).round() as u8
+    }
+    /// Vertical bands of the patches, each as wide as its share; a soft ramp
+    /// inside each band so classes are not single colours.
+    fn scene(shares: [f64; 7], look: Look) -> RgbImage {
+        let total = shares.iter().sum::<f64>();
+        let mut edges = vec![0.0];
+        for s in shares {
+            edges.push(edges.last().unwrap() + s / total);
+        }
+        RgbImage::from_fn(280, 120, |x, y| {
+            let f = (f64::from(x) + 0.5) / 280.0;
+            let i = (0..7).find(|&i| f < edges[i + 1]).unwrap_or(6);
+            let ramp = 0.9 + 0.2 * f64::from(y) / 119.0;
+            let p = PATCHES[i].map(|c| c * ramp);
+            let luma = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+            Rgb(std::array::from_fn(|c| {
+                let v = ((luma + look.sat * (p[c] - luma)) * look.wb[c] * look.gain).max(1e-6);
+                encode(0.18 * (v / 0.18).powf(look.contrast))
+            }))
         })
     }
-    const N: [f64; 3] = [1.0, 1.0, 1.0];
-
-    #[test]
-    fn oklab_round_trip_and_hues() {
-        let lab = oklab(0.2, 0.4, 0.6);
-        let back = linear(lab);
-        assert!((back[0] - 0.2).abs() < 1e-6 && (back[2] - 0.6).abs() < 1e-6);
-        assert!(oklab(1.0, 1.0, 1.0)[1].abs() < 1e-4);
-        // +b is yellow-orange, -b blue.
-        let warm = grading_hue([0.0, 1.0]);
-        assert!((30.0..80.0).contains(&warm), "{warm}");
-        let cool = grading_hue([0.0, -1.0]);
-        assert!((190.0..240.0).contains(&cool), "{cool}");
-        let d = grading_dir(wheel(warm, 30.0));
-        assert!(d[1] > 0.95, "{d:?}");
+    fn assess(target: &RgbImage, reference: &RgbImage) -> (Loop, [f64; 5]) {
+        let mut lp = Loop::new(
+            &measure(reference),
+            &measure(target),
+            &json!({"Temperature":5500}),
+            1.0,
+        );
+        let start = lp.start;
+        let moved = lp
+            .plan()
+            .map_or([0.0; 5], |u| std::array::from_fn(|i| u.s[i] - start.s[i]));
+        (lp, moved)
     }
 
     #[test]
-    fn measurement_recovers_exposure_cast_contrast_and_saturation() {
-        let neutral = measure(&render(1.0, N, 1.0, 1.0));
-        assert!(len(neutral.wb) < 1.5, "{:?}", neutral.wb);
-        // One stop brighter: median lightness rises by roughly a sixth.
-        let bright = measure(&render(2.0, N, 1.0, 1.0));
-        let up = bright.l[2] - neutral.l[2];
-        assert!((5.0..20.0).contains(&up), "{up}");
-        // A warm cast moves the balance toward +b, a green cast toward -a.
-        let warm = measure(&render(1.0, [1.15, 1.0, 0.8], 1.0, 1.0));
-        assert!(warm.wb[1] - neutral.wb[1] > 2.0, "{:?}", warm.wb);
-        let green = measure(&render(1.0, [0.85, 1.0, 0.85], 1.0, 1.0));
-        assert!(green.wb[0] - neutral.wb[0] < -1.0, "{:?}", green.wb);
-        // The balance follows the neutrals, not the coloured patches.
-        assert!(warm.wb[1] - neutral.wb[1] < 12.0);
-        // Contrast spreads the percentiles; saturation raises chroma.
-        let hard = measure(&render(1.0, N, 1.4, 1.0));
-        assert!((hard.l[4] - hard.l[0]) - (neutral.l[4] - neutral.l[0]) > 5.0);
-        let vivid = measure(&render(1.0, N, 1.0, 1.6));
-        assert!(vivid.c > neutral.c * 1.3, "{} {}", vivid.c, neutral.c);
-        let flat = measure(&render(1.0, N, 1.0, 0.5));
-        assert!(flat.c < neutral.c * 0.8);
-        // Several references average.
-        let both = combine(&[neutral.clone(), bright.clone()]);
-        assert!((both.l[2] - (neutral.l[2] + bright.l[2]) / 2.0).abs() < 1e-9);
+    fn oklab_and_classes() {
+        assert!(oklab(1.0, 1.0, 1.0)[1].abs() < 1e-4);
+        let class = |rgb: [f64; 3]| {
+            let lab = oklab(rgb[0], rgb[1], rgb[2]);
+            class_of(
+                (lab[0] * 100.0) as f32,
+                (lab[1] * 100.0) as f32,
+                (lab[2] * 100.0) as f32,
+            )
+        };
+        let got = PATCHES.map(class);
+        assert_eq!(got, [0, 1, 2, 8, 4, 6, 3]);
+    }
+
+    #[test]
+    fn same_regions_in_other_shares_propose_nothing() {
+        let a = scene([0.5, 1.0, 3.0, 4.0, 0.6, 0.5, 0.4], PLAIN);
+        let b = scene([3.0, 1.0, 0.4, 0.5, 2.5, 3.0, 0.6], PLAIN);
+        let (lp, moved) = assess(&a, &b);
+        println!(
+            "coverage {} cost {} moved {moved:?} left {:?}",
+            lp.coverage,
+            lp.best_cost,
+            lp.residual()
+        );
+        assert!(lp.coverage > MIN_COVERAGE, "{}", lp.coverage);
+        assert!(lp.best_cost < 1.0, "{}", lp.best_cost);
+        assert!(moved[0].abs() <= 0.1 && moved[1].abs() <= 3.0, "{moved:?}");
+        assert!(
+            moved[2].abs() <= 3.0 && moved[3].abs() <= 3.0 && moved[4].abs() <= 3.0,
+            "{moved:?}"
+        );
+    }
+
+    #[test]
+    fn a_known_global_change_is_recovered_alone() {
+        let reference = scene(EVEN, PLAIN);
+        let at = |look: Look| assess(&scene(EVEN, look), &reference).0.residual();
+        let [tone, contrast, b, a, sat] = at(Look { gain: 0.6, ..PLAIN });
+        assert!(tone < -4.0, "darker: {tone}");
+        assert!(contrast.abs() < 3.0 && len([a, b]) < 1.0 && sat.abs() < 1.5);
+        let [tone, contrast, b, _, sat] = at(Look {
+            wb: [1.1, 1.0, 0.85],
+            ..PLAIN
+        });
+        assert!(b > 0.8, "warm: {b}");
+        assert!(tone.abs() < 1.5 && contrast.abs() < 3.0 && sat.abs() < 1.5);
+        let [tone, contrast, b, a, sat] = at(Look { sat: 0.6, ..PLAIN });
+        assert!(sat < -2.0, "flat colour: {sat}");
+        assert!(tone.abs() < 1.5 && contrast.abs() < 3.0 && len([a, b]) < 1.0);
+        let [tone, contrast, b, a, sat] = at(Look {
+            contrast: 0.8,
+            ..PLAIN
+        });
+        assert!(contrast < -3.0, "low contrast: {tone} {contrast} {sat}");
+        assert!(len([a, b]) < 1.0 && sat.abs() < 2.0, "{tone} {sat}");
+    }
+
+    #[test]
+    fn different_content_is_flagged_and_only_proposed() {
+        let reference = scene([0.0, 0.0, 0.0, 5.0, 0.0, 0.0, 0.0], PLAIN);
+        let target = scene([0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 2.0], PLAIN);
+        let (lp, _) = assess(&target, &reference);
+        assert!(lp.coverage < MIN_COVERAGE);
+        assert_eq!(lp.unreliable(), Some("content_differs"));
+        let (lp, _) = assess(&reference, &reference);
+        assert_eq!(lp.unreliable(), Some("no_neutrals"));
     }
 
     /// A fake Lightroom: sliders act non-linearly, with a per-photo response.
@@ -1101,6 +1112,7 @@ mod tests {
         k: f64,
         cast: [f64; 3],
         dark: f64,
+        shares: [f64; 7],
         map: Mapping,
     }
     impl Fake {
@@ -1109,6 +1121,7 @@ mod tests {
                 k,
                 cast,
                 dark,
+                shares: [2.0, 1.0, 0.5, 3.0, 1.0, 2.0, 0.5],
                 map: Mapping::new(kelvin, false),
             }
         }
@@ -1118,29 +1131,30 @@ mod tests {
             // Kelvin: minus mired, neutral at 5500 K; relative: neutral at 0.
             let shift = if self.map.kelvin { temp + 182.0 } else { temp };
             let warm = (shift / 60.0).tanh() * 0.35 * self.k;
-            let wb = [
-                self.cast[0] * (1.0 + warm) * (1.0 + tint / 400.0),
-                self.cast[1] * (1.0 - tint / 300.0),
-                self.cast[2] * (1.0 - warm),
-            ];
-            let contrast = 1.0 + (con / 100.0 * self.k).tanh() * 0.5;
-            let sat = 1.0 + (sat / 100.0).tanh() * if self.map.vibrance { 0.7 } else { 1.0 };
-            measure(&render(
-                self.dark * 2f64.powf(stops),
-                wb,
-                contrast,
-                sat.max(0.0),
-            ))
+            let look = Look {
+                gain: self.dark * 2f64.powf(stops),
+                wb: [
+                    self.cast[0] * (1.0 + warm) * (1.0 + tint / 400.0),
+                    self.cast[1] * (1.0 - tint / 300.0),
+                    self.cast[2] * (1.0 - warm),
+                ],
+                contrast: 1.0 + (con / 100.0 * self.k).tanh() * 0.5,
+                sat: (1.0 + (sat / 100.0).tanh() * if self.map.vibrance { 0.7 } else { 1.0 })
+                    .max(0.0),
+            };
+            measure(&scene(self.shares, look))
         }
     }
 
     fn run_loop(fake: &mut Fake, reference: &Stats, settings: &Value) -> Loop {
         let start = fake.map.read(settings);
-        let mut lp = Loop::new(reference, fake.render(&start), settings, 1.0);
+        let mut lp = Loop::new(reference, &fake.render(&start), settings, 1.0);
         fake.map = lp.map;
         while let Some(u) = lp.plan() {
             let before = lp.best_cost;
-            lp.observe(fake.render(&u));
+            let m = fake.render(&u);
+            assert!(lp.responded(&m));
+            lp.observe(&m);
             // The best never gets worse.
             assert!(lp.best_cost <= before);
         }
@@ -1150,12 +1164,20 @@ mod tests {
 
     #[test]
     fn closed_loop_converges_on_different_photos() {
-        let reference = measure(&render(1.0, [1.08, 1.0, 0.9], 1.15, 1.25));
+        let reference = measure(&scene(
+            EVEN,
+            Look {
+                wb: [1.04, 1.0, 0.95],
+                contrast: 1.1,
+                sat: 1.15,
+                ..PLAIN
+            },
+        ));
         let mut early = false;
         for (k, cast, dark) in [
-            (1.0, [0.9, 1.0, 1.15], 0.5),
-            (0.6, [1.0, 1.05, 1.0], 1.6),
-            (1.5, [0.95, 1.0, 1.05], 0.8),
+            (1.0, [0.97, 1.0, 1.05], 0.7),
+            (0.6, [1.0, 1.02, 1.0], 1.3),
+            (1.5, [0.98, 1.0, 1.03], 0.85),
         ] {
             let settings = json!({"Temperature":5500,"Tint":0,"Exposure2012":0});
             let mut fake = Fake::new(k, cast, dark, true);
@@ -1165,72 +1187,102 @@ mod tests {
                 lp.trace, lp.writes, lp.rejected
             );
             early |= lp.writes < ROUNDS;
-            // A rejected last step leaves the photo away from the best state: the driver restores it.
             if lp.trace.last() > Some(&lp.best_cost) {
                 assert!(lp.rejected > 0 && lp.current != lp.best);
             }
-            assert!(lp.best_cost < lp.trace[0] * 0.5, "k={k}: {:?}", lp.trace);
+            assert!(lp.best_cost < lp.trace[0] * 0.6, "k={k}: {:?}", lp.trace);
             let set = lp.map.diff(&lp.best, &settings);
-            assert!(
-                set.contains_key("Exposure2012") && set.contains_key("Temperature"),
-                "{set:?}"
-            );
-            // Only the tool's own nine keys are ever written.
+            assert!(set.contains_key("Exposure2012"), "{set:?}");
             let own = lp.map.values(&lp.start);
-            assert!(set.keys().all(|k| own.contains_key(k)) && own.len() == 9);
-            // Kelvin stays in range; values are what Lightroom stores.
-            let t = set["Temperature"].as_f64().unwrap();
+            assert!(set.keys().all(|k| own.contains_key(k)) && own.len() == 5);
+            let t = set
+                .get("Temperature")
+                .and_then(Value::as_f64)
+                .unwrap_or(5500.0);
             assert!((2000.0..=50000.0).contains(&t) && t.fract() == 0.0);
         }
         assert!(early, "one photo should stop before the round limit");
     }
 
     #[test]
-    fn loop_stops_early_and_rejects_worse_steps() {
-        let reference = measure(&render(1.0, N, 1.0, 1.0));
-        // Already matching: no write at all.
+    fn loop_stops_early_and_restores_after_a_worse_first_write() {
+        let reference = measure(&scene(EVEN, PLAIN));
         let settings = json!({"Temperature":0,"Tint":0});
-        let mut same = Fake::new(1.0, N, 1.0, false);
+        let mut same = Fake::new(1.0, [1.0; 3], 1.0, false);
         assert_eq!(run_loop(&mut same, &reference, &settings).writes, 0);
-        // A renderer that answers every change the wrong way: no step is kept.
-        let mut lp = Loop::new(
-            &reference,
-            measure(&render(0.5, N, 1.0, 1.0)),
-            &settings,
-            1.0,
-        );
+        // A first write that measures worse: one restore, then stop (two History steps).
+        let dark = measure(&scene(EVEN, Look { gain: 0.6, ..PLAIN }));
+        let mut lp = Loop::new(&reference, &dark, &settings, 1.0);
         let start = lp.best;
-        let mut worse = 0.4;
-        while lp.plan().is_some() {
-            worse *= 0.8;
-            lp.observe(measure(&render(worse, N, 1.0, 1.0)));
-        }
-        assert_eq!(lp.best, start);
-        assert!(lp.rejected >= 1 && lp.current != lp.best);
+        assert!(lp.plan().is_some());
+        lp.observe(&measure(&scene(EVEN, Look { gain: 0.4, ..PLAIN })));
+        assert!(lp.plan().is_none());
+        assert_eq!((lp.best, lp.writes, lp.rejected), (start, 1, 1));
+        assert!(lp.current != lp.best);
         // Strength 0 asks for nothing.
-        let mut none = Loop::new(
-            &reference,
-            measure(&render(0.5, [1.2, 1.0, 0.8], 1.0, 1.0)),
-            &settings,
-            0.0,
-        );
+        let mut none = Loop::new(&reference, &dark, &settings, 0.0);
         assert!(none.plan().is_none());
     }
 
     #[test]
-    fn relative_white_balance_and_grading_keys() {
+    fn stale_frames_are_retried_not_rejected() {
+        let reference = measure(&scene(EVEN, PLAIN));
+        let dark = measure(&scene(EVEN, Look { gain: 0.6, ..PLAIN }));
+        let mut lp = Loop::new(&reference, &dark, &json!({}), 1.0);
+        assert!(lp.plan().is_some());
+        // The old pixels again (another JPEG of the same state): no response.
+        assert!(!lp.responded(&dark));
+        assert!(lp.responded(&measure(&scene(EVEN, Look { gain: 0.8, ..PLAIN }))));
+        assert_eq!(lp.rejected, 0);
+    }
+
+    #[test]
+    fn caps_hold_and_are_reported() {
+        let reference = measure(&scene(EVEN, PLAIN));
+        let dark = measure(&scene(
+            EVEN,
+            Look {
+                gain: 0.1,
+                wb: [0.8, 1.0, 1.3],
+                ..PLAIN
+            },
+        ));
+        let settings = json!({"Temperature":5000,"Exposure2012":0.5});
+        let mut lp = Loop::new(&reference, &dark, &settings, 1.0);
+        let start = lp.start;
+        let mut total = [0.0; 5];
+        while let Some(u) = lp.plan() {
+            total = std::array::from_fn(|i| u.s[i] - start.s[i]);
+            // Every response is weak: the loop keeps pushing into the caps.
+            lp.observe(&measure(&scene(
+                EVEN,
+                Look {
+                    gain: 0.1 * 2f64.powf(total[0] * 0.3),
+                    wb: [0.8, 1.0, 1.3],
+                    ..PLAIN
+                },
+            )));
+        }
+        assert!(total[0] <= 1.0 + 1e-9, "{total:?}");
+        assert!(total[TEMP].abs() <= KELVIN_CAP * 200.0 + 1.0);
+        let values = lp.map.values(&lp.best);
+        assert!(values["Exposure2012"].as_f64().unwrap() <= 1.5 + 1e-9);
+        assert!(
+            lp.capped_keys().contains(&"Exposure2012"),
+            "{:?}",
+            lp.capped_keys()
+        );
+    }
+
+    #[test]
+    fn relative_white_balance_keys() {
         let map = Mapping::new(false, false);
-        let settings =
-            json!({"Temperature":10,"SplitToningShadowHue":200,"SplitToningShadowSaturation":20});
-        let u = map.read(&settings);
-        assert!((u.s[TEMP] - 10.0).abs() < 1e-9);
-        let mut next = u;
+        let settings = json!({"Temperature":10});
+        let mut next = map.read(&settings);
+        assert!((next.s[TEMP] - 10.0).abs() < 1e-9);
         next.s[TEMP] = 400.0;
-        next.g[0] = wheel(30.0, 25.0);
         let d = map.diff(&next, &settings);
         assert_eq!(d["Temperature"], json!(100.0));
-        assert_eq!(d["SplitToningShadowHue"], json!(30.0));
-        assert_eq!(d["SplitToningShadowSaturation"], json!(25.0));
         assert!(!d.contains_key("Tint") && !d.contains_key("Exposure2012"));
         let kelvin = Mapping::new(true, true);
         let k = kelvin.read(&json!({"Temperature":5000}));
@@ -1240,7 +1292,7 @@ mod tests {
         let at = |t: f64| {
             Loop::new(
                 &Stats::default(),
-                Stats::default(),
+                &Stats::default(),
                 &json!({"Temperature":t}),
                 1.0,
             )
@@ -1248,20 +1300,6 @@ mod tests {
             .kelvin
         };
         assert!(!at(999.0) && at(1000.0));
-    }
-
-    #[test]
-    fn different_content_is_flagged() {
-        let reference = measure(&render(1.0, N, 1.0, 1.0));
-        let red = measure(&RgbImage::from_fn(200, 100, |x, _| {
-            Rgb([200, (x % 50) as u8 + 20, 30])
-        }));
-        assert!(reliability(&red, &reference, 0.0).is_some());
-        assert_eq!(reliability(&reference, &reference, 0.0), None);
-        assert_eq!(
-            reliability(&reference, &reference, 2.5),
-            Some("large_change")
-        );
     }
 
     #[test]
@@ -1287,7 +1325,7 @@ mod tests {
         let good = dir.join("good.jpg");
         let mut jpeg = Vec::new();
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90)
-            .encode_image(&render(1.0, N, 1.0, 1.0))
+            .encode_image(&scene(EVEN, PLAIN))
             .unwrap();
         std::fs::write(&good, jpeg).unwrap();
         assert!(read_reference(&good).is_ok());
