@@ -1,6 +1,14 @@
 # Changelog
 
-## 1.0.1 (December 2026)
+## 1.1.0 (December 2026)
+
+- Reference matching with `match_reference`: name one to five reference photos (photos in the catalog, or JPEG files in a folder you have allowed) and up to 20 photos to bring in line with them. Lightroom MCP measures the references and targets on your computer, then adjusts only exposure, contrast, white balance, vibrance or saturation, and the shadow and highlight wheels of Color Grading. It re-measures after each change, for up to three rounds, and keeps only steps that measured closer. A strength from 0 to 100 sets how far to go, and a suggest-only mode proposes settings without changing anything. No images are sent to the assistant. It works best for similar scenes, uses global settings only (no tone curve, no per-color mixing, no masks), can leave up to four History steps for one match, and flags photos whose content is too different from the reference to trust. Always look at the result.
+- Lens Blur with `set_lens_blur`: read or set the amount, focal range, bokeh shape (Circle, SoapBubble, Blade, Ring or Anamorphic), cat eye and highlights boost, or turn it off. Needs Lightroom Classic 13.3 or newer.
+- AI Denoise with `apply_denoise`: apply Denoise or change its amount, one photo per call. Needs Lightroom Classic 15 or newer. It cannot turn Denoise off again; use a snapshot or the History panel for that.
+- More mask types in `create_mask`: people masks (all people in the photo; Lightroom Classic 12 or newer) and luminance, color and depth range masks. Range masks start at Lightroom's default range, so refine the range or the color sample in Lightroom. Depth range needs a photo with depth data. Any of these can be added to, subtracted from or intersected with an existing mask. Brush, object and landscape masks are not available, because Lightroom's plugin interface offers no supported way to create them.
+- `lightroom_status` reports whether Lens Blur and AI Denoise are available in the running Lightroom. There are now 65 tools (was 62).
+
+Also in this release (prepared as 1.0.1, which was never published):
 
 - When Lightroom Classic is closed or the plugin is not loaded, a request now fails after about 5 seconds (or 10 times `poll_ms`, if that is longer) with `LIGHTROOM_NOT_CONNECTED`, instead of waiting about 90 seconds for an unclear `OUTCOME_UNKNOWN` error. The request is withdrawn, so it does not run later; if Lightroom shows signs of life but is busy, the request keeps waiting as before.
 - `doctor` now reports whether Lightroom is connected, with a `lightroom` field (`connected` or `not connected`) and `lightroom_seen_seconds_ago` (null if Lightroom was never seen).

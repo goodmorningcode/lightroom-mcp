@@ -1,7 +1,7 @@
 local J=require 'JSON'
 local U={}
 -- The plug-in release. Keep equal to VERSION in Info.lua (checked by the Rust tests).
-U.VERSION='1.0.1'
+U.VERSION='1.1.0'
 -- Lightroom Classic version at least major.minor; false where versionTable is absent.
 function U.atLeast(major,minor)
     local App=import 'LrApplication'
