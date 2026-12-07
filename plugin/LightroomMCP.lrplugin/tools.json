@@ -6771,7 +6771,7 @@
   },
   {
     "name": "match_reference",
-    "description": "Match photos to reference photos or JPEGs (allowed roots), measured locally; sets only Exposure, Contrast, Temperature/Tint, Vibrance/Saturation, shadow/highlight Color Grading, re-measuring up to 3 times. suggest_only writes nothing. Best for similar scenes; review.",
+    "description": "Match photos to reference photos or JPEGs (allowed roots), measured locally; changes only Exposure, Contrast, Temperature/Tint, Vibrance/Saturation and shadow/highlight Color Grading, re-measuring up to 3 times. Best for similar scenes; review.",
     "backend": "companion",
     "write": true,
     "inputSchema": {
