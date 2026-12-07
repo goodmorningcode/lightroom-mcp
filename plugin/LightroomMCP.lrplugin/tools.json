@@ -4636,7 +4636,7 @@
   },
   {
     "name": "create_mask",
-    "description": "Create an AI mask (subject, sky, background; people = all people, LrC 12+), a luminance/color/depth range mask at Lightroom defaults (set the range or color sample in Lightroom; depth needs depth data), or a radial/linear mask (needs geometry; neutral until set_mask_settings). With mask_id and operation, add/subtract/intersect a non-geometric part. Selects the photo and opens Develop.",
+    "description": "Create an AI mask (subject, sky, background; people = all people, LrC 12+), a luminance/color/depth range mask (starts at Lightroom defaults; depth needs depth data), or a radial/linear mask (needs geometry; neutral until set_mask_settings). With mask_id and operation, add/subtract/intersect a non-geometric part. Selects the photo and opens Develop.",
     "backend": "lightroom",
     "write": true,
     "inputSchema": {
@@ -5656,7 +5656,7 @@
   },
   {
     "name": "set_lens_blur",
-    "description": "Lens Blur (LrC 13.3+, process version 3+); only given values change, none reads state. Values beyond Lightroom's range are rejected; turning on computes depth (up to 20 s). Returns state and changed. Selects the photo and opens Develop; do not use Lightroom during the call.",
+    "description": "Lens Blur (LrC 13.3+); only given values change, none reads state. Selects the photo and opens Develop; do not use Lightroom during the call.",
     "backend": "lightroom",
     "write": true,
     "inputSchema": {
@@ -5810,7 +5810,7 @@
   },
   {
     "name": "apply_denoise",
-    "description": "AI Denoise (LrC 15+) at amount 1..100, or change its amount; Lightroom computes it in the background. Same amount: changed {}; unsupported photo: DENOISE_UNAVAILABLE. Selects the photo and opens Develop; do not use Lightroom during the call.",
+    "description": "Apply AI Denoise or change its amount (LrC 15+). Selects the photo and opens Develop; do not use Lightroom during the call.",
     "backend": "lightroom",
     "write": true,
     "inputSchema": {

@@ -2,6 +2,12 @@ local J=require 'JSON'
 local U={}
 -- The plug-in release. Keep equal to VERSION in Info.lua (checked by the Rust tests).
 U.VERSION='1.0.1'
+-- Lightroom Classic version at least major.minor; false where versionTable is absent.
+function U.atLeast(major,minor)
+    local App=import 'LrApplication'
+    local v=App.versionTable and App.versionTable() or {};local a,b=tonumber(v.major) or 0,tonumber(v.minor) or 0
+    return a>major or (a==major and b>=(minor or 0))
+end
 function U.fail(code,message) error(code..': '..message,0) end
 function U.check(ok,code,message) if not ok then U.fail(code,message) end end
 function U.clone(v,depth)
@@ -25,10 +31,11 @@ function U.sdk(v)
     plain(value);return value
 end
 local volatile={MaskID=true,CorrectionID=true}
-function U.equal(a,b)
+-- tolerance applies to top-level numbers only (default 1e-7).
+function U.equal(a,b,tolerance)
     if a==b then return true end
     if type(a)~=type(b) then return false end
-    if type(a)=='number' then return math.abs(a-b)<1e-7 end
+    if type(a)=='number' then return math.abs(a-b)<(tolerance or 1e-7) end
     if type(a)~='table' or a==J.null or b==J.null then return false end
     for k,v in pairs(a) do if not volatile[k] and not U.equal(v,b[k]) then return false end end
     for k in pairs(b) do if not volatile[k] and a[k]==nil then return false end end
@@ -92,10 +99,13 @@ function U.hoist(rows,nested)
 end
 -- Results omit nulls, empty lists and false defaults. Values inside these keys
 -- are data (Develop values, exact spot/geometry preconditions) and stay intact.
-U.OPAQUE={settings=true,changed=true,lens_blur=true,expected_settings=true,develop=true,develop_settings=true,edit_preferences=true,values=true,spot=true,expected_spot=true,
+U.OPAQUE={settings=true,changed=true,expected_settings=true,develop=true,develop_settings=true,edit_preferences=true,values=true,spot=true,expected_spot=true,
     geometry=true,expected_geometry=true,mask=true,ranges=true,differences=true,effects=true,lightroom_version=true,exif_raw=true}
+-- A handler marks a result table whose false values and empty tables carry meaning.
+U.KEPT=setmetatable({},{__mode='k'})
+function U.keep(t)U.KEPT[t]=true;return t end
 function U.prune(v)
-    if type(v)~='table' or v==J.null then return v end
+    if type(v)~='table' or v==J.null or U.KEPT[v] then return v end
     if J.isArray(v) or v[1]~=nil then for _,x in ipairs(v) do U.prune(x) end;return v end
     for k,x in pairs(v) do
         if x==J.null or x==false or (J.isArray(x) and #x==0) then v[k]=nil

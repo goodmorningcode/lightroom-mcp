@@ -2,7 +2,6 @@ local J=require 'JSON'
 local U=require 'Util'
 local Context=require 'DevelopContext'
 local Tasks=import 'LrTasks'
-local App=import 'LrApplication'
 local Path=import 'LrPathUtils'
 local Geometry=require 'MaskGeometry'
 local M={}
@@ -84,15 +83,15 @@ end
 -- Documented LrDevelopController component operations (Lightroom Classic 13+).
 local COMBINE={add='addToCurrentMask',subtract='subtractFromCurrentMask',intersect='intersectWithCurrentMask'}
 -- createNewMask(maskType, maskSubtype): documented types aiSelection and rangeMask;
--- people since SDK 12, color/luminance/depth ranges since SDK 11.
-local KIND={subject={'aiSelection','subject'},sky={'aiSelection','sky'},background={'aiSelection','background'},
-    people={'aiSelection','people',12},luminance_range={'rangeMask','luminance'},color_range={'rangeMask','color'},depth_range={'rangeMask','depth'}}
+-- third value: minimum Lightroom Classic major version (people SDK 12, others SDK 11).
+local KIND={subject={'aiSelection','subject',11},sky={'aiSelection','sky',11},background={'aiSelection','background',11},
+    people={'aiSelection','people',12},luminance_range={'rangeMask','luminance',11},color_range={'rangeMask','color',11},depth_range={'rangeMask','depth',11}}
 local function kind(a)
-    local k=KIND[a.mask_type];local major=tonumber((App.versionTable() or {}).major) or 0
-    U.check(major>=(k[3] or 11),'UNSUPPORTED_FEATURE',a.mask_type..' masks need Lightroom Classic '..(k[3] or 11)..' or later')
-    return k[1],k[2]
+    local k=KIND[a.mask_type]
+    U.check(U.atLeast(k[3],0),'UNSUPPORTED_FEATURE',a.mask_type..' masks need Lightroom Classic '..k[3]..' or later')
+    return k
 end
-local function combine(s,a,ctx)
+local function combine(s,a,ctx,k)
     local fn=COMBINE[a.operation]
     U.check(Context.supported({fn}),'UNSUPPORTED_FEATURE','This Lightroom version cannot combine mask components')
     U.expect(s.photo:getDevelopSettings(),a.expected_settings)
@@ -105,7 +104,7 @@ local function combine(s,a,ctx)
     local before,count=current();local tools=#before.tools
     s.snapshot();U.expect(s.photo:getDevelopSettings(),a.expected_settings);select(s,a.mask_id)
     if ctx then ctx.progress('detect_mask') end
-    s.call(fn,kind(a))
+    s.call(fn,k[1],k[2])
     -- While detection runs, Lightroom's controller list can be briefly incomplete
     -- or empty; only the final state counts. Polling is not a retry: nothing is
     -- written again.
@@ -121,18 +120,18 @@ end
 function M.create(a,ctx)
     local geometric=a.mask_type=='radial' or a.mask_type=='linear'
     -- Version check before the photo is selected: an unsupported type changes nothing.
-    if not geometric then kind(a) end
+    local k=not geometric and kind(a)
     local s=open(a,ctx)
     U.check((a.operation==nil)==(a.mask_id==nil),'INVALID_ARGUMENT','operation and mask_id go together')
     U.check(not (geometric and a.operation),'INVALID_ARGUMENT','Radial and linear masks cannot be combined into an existing mask')
     if geometric then return Geometry.write(s,a,ctx,true) end
     U.check(not a.geometry,'INVALID_ARGUMENT','Only radial and linear masks accept geometry')
-    if a.operation then return combine(s,a,ctx) end
+    if a.operation then return combine(s,a,ctx,k) end
     U.expect(s.photo:getDevelopSettings(),a.expected_settings)
     local before={};for _,mask in ipairs(masks(s)) do before[mask.id]=true end
     s.snapshot();U.expect(s.photo:getDevelopSettings(),a.expected_settings);s.guard()
     if ctx then ctx.progress('detect_mask') end
-    s.call('createNewMask',kind(a))
+    s.call('createNewMask',k[1],k[2])
     for _=1,100 do
         local added=J.array();for _,mask in ipairs(masks(s)) do if not before[mask.id] then added[#added+1]=mask end end
         if #added==1 and #added[1].tools>0 then return {photo_ref=s.photo_ref,mask_id=added[1].id,mask=added[1],snapshot_name=s.snapshot_name or J.null} end

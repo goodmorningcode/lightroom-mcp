@@ -12,6 +12,16 @@ function Context.supported(names)
     for _,name in ipairs(names) do if type(Controller[name])~='function' then return false end end
     return true
 end
+-- Poll test about every 0.1 s for up to seconds; no sleep after the last check.
+function Context.waitFor(test,seconds,ctx)
+    local checks=math.floor(seconds*10)
+    for i=0,checks do
+        if ctx then ctx.check_cancel() end
+        if test() then return true end
+        if i<checks then Tasks.sleep(.1) end
+    end
+    return false
+end
 function Context.open(a,names,ctx)
     U.check(Context.supported(names),'UNSUPPORTED_FEATURE','This Lightroom version does not expose the required Develop APIs')
     local c=C.active(a);local p=C.resolve(c,a.photo_id)

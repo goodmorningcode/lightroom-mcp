@@ -210,7 +210,7 @@ function controller.getRange(key)if key=='local_Exposure' then return -4,4 end;i
 function controller.setValue(key,value)
     if BLUR_STORED[key] then
         local s,p=blur();if p.blurIgnores then return end;s[key]=value
-        p.blurSaved=p.blurSaved or {};for k,v in pairs(BLUR_STORED) do p.blurSaved[v]=s[k] end;return
+        p.blurSaved=p.blurSaved or {};p.blurSaved[BLUR_STORED[key]]=value;return
     end
     localState().masks[selectedMask].values[key]=value
     if controllerHook then controllerHook()end
@@ -2703,14 +2703,18 @@ test('adding an AI component survives a transient mask list and keeps every mask
     controller.getAllMasks=saved;controller.subtractFromCurrentMask=nil
     assert(ok,e)
 end)
+local function withVersion(major,minor,fn)
+    local v=App.versionTable;App.versionTable=function()return {major=major,minor=minor}end
+    local ok,e=pcall(fn);App.versionTable=v;assert(ok,e)
+end
+local EXPECT={people={'aiSelection','people'},luminance_range={'rangeMask','luminance'},color_range={'rangeMask','color'},depth_range={'rangeMask','depth'}}
 test('people and range masks use the documented createNewMask types and can be combined',function()
-    for _,t in ipairs({'people','luminance_range','color_range','depth_range'}) do
+    for t,want in pairs(EXPECT) do
         local r=call('create_mask',{photo_id=ref(),mask_type=t})
-        local tool=r.mask.tools[1];assert(r.mask_id and tool.Subtype==({people='people',luminance_range='luminance',color_range='color',depth_range='depth'})[t],J.encode(r))
-        assert(tool.Type==(t=='people' and 'aiSelection' or 'rangeMask'))
+        local tool=r.mask.tools[1];assert(r.mask_id and tool.Type==want[1] and tool.Subtype==want[2],J.encode(r))
     end
     local base=call('create_mask',{photo_id=ref(),mask_type='subject'})
-    local sub;controller.subtractFromCurrentMask=function(kind,subtype)sub={kind,subtype};active.target.masks[selectedMask].kind2=subtype end
+    local sub;controller.subtractFromCurrentMask=function(kind,subtype)sub={kind,subtype}end
     local saved=controller.getAllMasks
     controller.getAllMasks=function()local rows=saved();for _,row in ipairs(rows)do if row.ID==base.mask_id and sub then row.Tools[2]={ID='x',Type=sub[1],Subtype=sub[2]} end end;return rows end
     local ok,e=pcall(call,'create_mask',{photo_id=ref(),mask_type='luminance_range',mask_id=base.mask_id,operation='subtract'})
@@ -2721,56 +2725,51 @@ test('depth range without depth data and people on old Lightroom fail without su
     createEmpty=true
     rejects(function()call('create_mask',{photo_id=ref(),mask_type='depth_range'})end,'MASK_CREATION_UNCONFIRMED')
     createEmpty=false
-    local v=App.versionTable;App.versionTable=function()return {major=11,minor=4}end
-    local ok,e=pcall(call,'create_mask',{photo_id=ref(3),mask_type='people'});App.versionTable=v
-    assert(not ok and tostring(e):find('UNSUPPORTED_FEATURE',1,true) and active.target~=active.photosById[3],tostring(e))
+    withVersion(11,4,function()
+        local ok,e=pcall(call,'create_mask',{photo_id=ref(3),mask_type='people'})
+        assert(not ok and tostring(e):find('UNSUPPORTED_FEATURE',1,true) and active.target~=active.photosById[3],tostring(e))
+    end)
     rejects(function()call('create_mask',{photo_id=ref(),mask_type='color_range',geometry=radialGeometry()})end,'INVALID_ARGUMENT')
     rejects(function()call('create_mask',{photo_id=ref(),mask_type='radial',geometry=radialGeometry(),mask_id='m',operation='add'})end,'INVALID_ARGUMENT')
 end)
-test('lens blur writes, confirms the saved settings and reports only changes',function()
-    local v=App.versionTable;App.versionTable=function()return {major=13,minor=3}end
-    local ok,e=pcall(function()
-        local read=call('set_lens_blur',{photo_id=ref()})
-        assert(read.lens_blur.active==false and read.lens_blur.amount==50 and next(read.changed or {})==nil and #active.photosById[1].snapshots==0,J.encode(read))
-        local r=call('set_lens_blur',{photo_id=ref(),amount=70,focal_range={near=10,far=40},bokeh='Ring',cat_eye=20})
-        assert(r.lens_blur.active and r.changed.amount==70 and r.changed.active==true and r.changed.bokeh=='Ring' and r.changed.focal_range.near==10,J.encode(r))
-        assert(r.changed.highlights_boost==nil and r.snapshot_name)
-        local saved=active.photosById[1].settings.LensBlur;assert(saved.Active==true and saved.BlurAmount==70 and saved.FocalRange=='-70 10 40 120',J.encode(saved))
-        local same=call('set_lens_blur',{photo_id=ref(),amount=70});assert(next(same.changed or {})==nil,J.encode(same))
-        local off=call('set_lens_blur',{photo_id=ref(),active=false});assert(off.changed.active==false and active.photosById[1].settings.LensBlur.Active==false)
-    end)
-    App.versionTable=v;assert(ok,e)
-end)
+test('lens blur writes, confirms the saved settings and reports only changes',function()withVersion(13,3,function()
+    local read=call('set_lens_blur',{photo_id=ref()})
+    assert(read.lens_blur.active==false and read.lens_blur.amount==50 and read.changed==nil and #active.photosById[1].snapshots==0,J.encode(read))
+    local r=call('set_lens_blur',{photo_id=ref(),amount=70,focal_range={near=10,far=40},bokeh='Ring',cat_eye=20})
+    assert(r.active==true and r.lens_blur==nil and r.changed.amount==70 and r.changed.active==true and r.changed.bokeh=='Ring' and r.changed.focal_range.near==10 and r.changed.focal_range.far==40,J.encode(r))
+    assert(r.changed.highlights_boost==nil and r.snapshot_name)
+    local saved=active.photosById[1].settings.LensBlur;assert(saved.Active==true and saved.BlurAmount==70 and saved.FocalRange=='-70 10 40 120',J.encode(saved))
+    local same=call('set_lens_blur',{photo_id=ref(),amount=70});assert(next(same.changed)==nil and same.active==true,J.encode(same))
+    local off=call('set_lens_blur',{photo_id=ref(),active=false});assert(off.changed.active==false and off.active==false and active.photosById[1].settings.LensBlur.Active==false,J.encode(off))
+end)end)
 test('lens blur rejects old Lightroom, old process versions, bad ranges and unsaved values',function()
-    local v=App.versionTable;App.versionTable=function()return {major=13,minor=2}end
-    rejects(function()call('set_lens_blur',{photo_id=ref(),amount=10})end,'UNSUPPORTED_FEATURE')
-    App.versionTable=function()return {major=14,minor=0}end
-    local p=active.photosById[1];p.processVersion='Version 2'
-    rejects(function()call('set_lens_blur',{photo_id=ref(),amount=10})end,'UNSUPPORTED_PROCESS_VERSION')
-    p.processVersion=nil
-    local range=controller.getRange;controller.getRange=function(k)if k=='LensBlurAmount' then return 0,60 end;return range(k)end
-    rejects(function()call('set_lens_blur',{photo_id=ref(),amount=70})end,'INVALID_ARGUMENT');controller.getRange=range
-    rejects(function()call('set_lens_blur',{photo_id=ref(),amount=10,active=false})end,'INVALID_ARGUMENT')
-    rejects(function()call('set_lens_blur',{photo_id=ref(),focal_range={near=50,far=10}})end,'INVALID_ARGUMENT')
-    assert(p.settings.LensBlur==nil and #p.snapshots==0)
-    -- Lightroom ignores the request (no depth support): never reported as success.
-    p.blurIgnores=true
-    rejects(function()call('set_lens_blur',{photo_id=ref(),amount=10})end,'LENS_BLUR_UNCONFIRMED')
-    p.blurIgnores=nil;p.blur=nil
-    rejects(function()call('set_lens_blur',{photo_id=ref(),expected_settings={Exposure2012=3},amount=10})end,'STALE_EDIT')
-    local old=controller.setLensBlurBokeh;controller.setLensBlurBokeh=nil
-    rejects(function()call('set_lens_blur',{photo_id=ref(),bokeh='Ring'})end,'UNSUPPORTED_FEATURE');controller.setLensBlurBokeh=old
-    App.versionTable=v
+    withVersion(13,2,function()rejects(function()call('set_lens_blur',{photo_id=ref(),amount=10})end,'UNSUPPORTED_FEATURE')end)
+    withVersion(14,0,function()
+        local p=active.photosById[1];p.processVersion='Version 2'
+        rejects(function()call('set_lens_blur',{photo_id=ref(),amount=10})end,'UNSUPPORTED_PROCESS_VERSION')
+        p.processVersion=nil
+        local range=controller.getRange;controller.getRange=function(k)if k=='LensBlurAmount' then return 0,60 end;return range(k)end
+        rejects(function()call('set_lens_blur',{photo_id=ref(),amount=70})end,'INVALID_ARGUMENT');controller.getRange=range
+        rejects(function()call('set_lens_blur',{photo_id=ref(),amount=10,active=false})end,'INVALID_ARGUMENT')
+        rejects(function()call('set_lens_blur',{photo_id=ref(),focal_range={near=50,far=10}})end,'INVALID_ARGUMENT')
+        assert(p.settings.LensBlur==nil and #p.snapshots==0)
+        -- Lightroom ignores the request (no depth support): never reported as success.
+        p.blurIgnores=true
+        rejects(function()call('set_lens_blur',{photo_id=ref(),amount=10})end,'LENS_BLUR_UNCONFIRMED')
+        p.blurIgnores=nil;p.blur=nil
+        rejects(function()call('set_lens_blur',{photo_id=ref(),expected_settings={Exposure2012=3},amount=10})end,'STALE_EDIT')
+        local old=controller.setLensBlurBokeh;controller.setLensBlurBokeh=nil
+        rejects(function()call('set_lens_blur',{photo_id=ref(),bokeh='Ring'})end,'UNSUPPORTED_FEATURE');controller.setLensBlurBokeh=old
+    end)
 end)
 test('AI denoise applies, changes amount, keeps equal amounts and fails honestly',function()
     rejects(function()call('apply_denoise',{photo_id=ref(),amount=40})end,'UNSUPPORTED_FEATURE')
-    local v=App.versionTable;App.versionTable=function()return {major=15,minor=0}end
-    local ok,e=pcall(function()
+    withVersion(15,0,function()
         local p=active.photosById[1]
         local r=call('apply_denoise',{photo_id=ref(),amount=40})
-        assert(r.changed.amount==40 and r.denoise.previous_amount==nil and r.snapshot_name and p.settings.FilterList.Filters[1].Name=='Enhance',J.encode(r))
+        assert(r.changed.amount==40 and r.previous_amount==nil and r.denoise==nil and r.snapshot_name and p.settings.FilterList.Filters[1].Name=='Enhance',J.encode(r))
         local same=call('apply_denoise',{photo_id=ref(),amount=40});assert(next(same.changed or {})==nil and #p.snapshots==1,J.encode(same))
-        local more=call('apply_denoise',{photo_id=ref(),amount=60});assert(more.changed.amount==60 and more.denoise.previous_amount==40,J.encode(more))
+        local more=call('apply_denoise',{photo_id=ref(),amount=60});assert(more.changed.amount==60 and more.previous_amount==40,J.encode(more))
         local q=active.photosById[3];q.enhance={denoiseEnabled=false}
         rejects(function()call('apply_denoise',{photo_id=ref(3),amount=40})end,'DENOISE_UNAVAILABLE')
         q.enhance=nil;q.enhanceIgnores=true
@@ -2778,7 +2777,6 @@ test('AI denoise applies, changes amount, keeps equal amounts and fails honestly
         assert(q.settings.FilterList==nil)
         local _,res=X.prepare('apply_denoise',args({photo_id=ref(),amount=10}));assert(res.ui)
     end)
-    App.versionTable=v;assert(ok,e)
 end)
 print(string.format('\nLua SDK-model tests: %d passed',passed))
 
