@@ -50,7 +50,7 @@ Lightroom MCP gives your assistant 65 tools. You do not call them yourself; you 
 | Tool | What it does |
 | --- | --- |
 | `list_masks` | List the masks on one photo. |
-| `create_mask` | Add a subject, sky, background or people mask (people needs Lightroom Classic 12 or newer and fails with a clear message when no people are found), or a radial or linear mask; or add, subtract or intersect a subject, sky, background or people mask on an existing mask. Brush, object, landscape and range masks are not available. Positions are fractions of the photo as displayed (after rotation and crop); linear `angle` 0 is strongest at the top, fading downward. |
+| `create_mask` | Add a subject, sky or background mask, or a radial or linear mask; or add, subtract or intersect a subject, sky or background mask on an existing mask. Brush, object, landscape, people and range masks are not available. Positions are fractions of the photo as displayed (after rotation and crop); linear `angle` 0 is strongest at the top, fading downward. |
 | `get_mask_settings` | Read the local adjustments and shape of one mask. |
 | `set_mask_settings` | Change the local adjustments of one mask. |
 | `set_mask_geometry` | Move, resize, rotate or feather one radial or linear mask. |
