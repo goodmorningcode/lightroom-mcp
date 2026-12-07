@@ -60,6 +60,7 @@ return {
             f:static_text{title='Try:',fill_horizontal=1,wrap=true,width_in_chars=70,height_in_lines=1},
             f:static_text{title='“Rate the photos using my rating.md, then color grade all photos with 3 or more stars.”',fill_horizontal=1,wrap=true,width_in_chars=70,height_in_lines=2},
             f:static_text{title='“Use these reference photos (paste them or give links) to color grade the wedding. The photos are selected in Lightroom.”',fill_horizontal=1,wrap=true,width_in_chars=70,height_in_lines=2},
+            f:static_text{title='“Edit the picks using my editing rules. Match the look of this photo from my earlier edit.”',fill_horizontal=1,wrap=true,width_in_chars=70,height_in_lines=2},
             f:static_text{title='“Pick the best photos.”',fill_horizontal=1,wrap=true,width_in_chars=70,height_in_lines=1},
             f:static_text{title='“Edit these naturally.”',fill_horizontal=1,wrap=true,width_in_chars=70,height_in_lines=1},
             f:static_text{title='“Make the colors consistent.”',fill_horizontal=1,wrap=true,width_in_chars=70,height_in_lines=1},
