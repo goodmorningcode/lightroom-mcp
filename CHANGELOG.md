@@ -2,11 +2,10 @@
 
 ## 1.1.0 (December 2026)
 
-- Reference matching with `match_reference`: name one to five reference photos (photos in the catalog, or JPEG files in a folder you have allowed) and up to 20 photos to bring toward their look. Lightroom MCP measures the references and targets on your computer and compares only the color classes that both photos show (neutral tones by lightness, colors by hue), so different framing of the same scene is not read as a different look. It changes only exposure, contrast, temperature, tint, and vibrance or saturation, within fixed limits per match (exposure +/-1 stop, contrast +/-30, temperature +/-15%, tint +/-15, vibrance or saturation +/-25), and reports when a limit was reached. It re-measures after each change, for up to three rounds, and keeps only steps that measured closer. It reports the settings it changed, the difference left and how much the photos have in common. When the photos share too little, it changes nothing and returns its proposal with a warning. A strength from 0 to 100 sets how far to go, and a suggest-only mode proposes settings without changing anything. No images are sent to the assistant. It works best for similar scenes, uses global settings only (no tone curve, no per-color mixing, no masks), can leave up to four History steps for one match. Always look at the result.
 - Lens Blur with `set_lens_blur`: read or set the amount, focal range, bokeh shape (Circle, SoapBubble, Blade, Ring or Anamorphic), cat eye and highlights boost, or turn it off. Needs Lightroom Classic 13.3 or newer.
 - AI Denoise with `apply_denoise`: apply Denoise or change its amount, one photo per call. Needs Lightroom Classic 15 or newer. It cannot turn Denoise off again; use a snapshot or the History panel for that.
 - Brush, object, landscape, people and range masks stay unavailable. People and range masks were tried: Lightroom waits for a click in its own panel, which a plugin cannot give.
-- `lightroom_status` reports whether Lens Blur and AI Denoise are available in the running Lightroom. There are now 65 tools (was 62).
+- `lightroom_status` reports whether Lens Blur and AI Denoise are available in the running Lightroom. There are now 64 tools (was 62).
 - Error messages from the Lightroom plugin no longer repeat their error code.
 
 Also in this release (prepared as 1.0.1, which was never published):
